@@ -1,0 +1,2 @@
+./constraint_err.go:18:9: invalid operation: operator + not defined on a (variable of type T constrained by any)
+./constraint_err.go:22:17: string does not satisfy Number (string missing in ~int | ~int64 | ~float64)

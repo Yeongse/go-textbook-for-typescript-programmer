@@ -1,0 +1,3 @@
+#cwd ch10/amount
+go test -v -run "TestParse$"
+go test -v -run "TestParse/カンマ"

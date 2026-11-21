@@ -1,0 +1,2 @@
+#cwd ch04/recvbench
+go test -bench . -benchmem

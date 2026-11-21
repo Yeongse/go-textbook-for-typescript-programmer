@@ -1,0 +1,262 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第1章</span></div>
+  <h1>環境と最初のプログラム</h1>
+  <p class="lead">Goのコードは、ビルドすると<mark>1つの実行ファイル</mark>になる。この章ではその流れを手元で確かめ、モジュールとパッケージを定義し、実行時に裏で動いているランタイムの姿をつかむ。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li><code>go run</code> と <code>go build</code> の違いを説明できる</li>
+    <li>モジュール、パッケージ、importパスを定義どおりに説明できる</li>
+    <li><code>gofmt</code>、<code>go vet</code>、<code>go test</code> を使える</li>
+    <li>コンパイルエラーのメッセージを読める</li>
+    <li>ランタイムがしている仕事（スケジューラとGC）を説明できる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch01-what"><span class="sec">1.1</span>Goはどんな言語か</h2>
+<p>Goは、Googleが2009年に公開した、静的型付けのコンパイル言語です。APIサーバー、コマンドラインツール、インフラの基盤でよく使われます。DockerやKubernetesもGoで書かれています。</p>
+<p>TypeScriptとの違いを先に一覧にします。それぞれの中身は、右端の章で扱います。</p>
+<div class="tw"><table>
+  <tr><th>観点</th><th>TypeScript</th><th>Go</th><th>扱う章</th></tr>
+  <tr><td>実行のしかた</td><td>JavaScriptに変換し、Node.jsなどが実行する</td><td>機械語にコンパイルし、OSが直接実行する</td><td>1</td></tr>
+  <tr><td>型</td><td>実行時には消える</td><td>実行時にも残る</td><td>2・4</td></tr>
+  <tr><td>値の初期状態</td><td><code>undefined</code> がある</td><td>型ごとのゼロ値が必ず入る</td><td>2</td></tr>
+  <tr><td>エラー</td><td>例外（<code>throw</code> / <code>try-catch</code>）</td><td>戻り値（<code>error</code>）</td><td>2・5</td></tr>
+  <tr><td>オブジェクト指向</td><td><code>class</code> と継承</td><td><code>struct</code> とメソッド。継承はない</td><td>4</td></tr>
+  <tr><td>並行処理</td><td>イベントループと <code>async/await</code></td><td>goroutine と channel。複数のCPUコアで同時に動く</td><td>7</td></tr>
+  <tr><td>言語の大きさ</td><td>大きい。型で多くを表現できる</td><td>小さい。書き方が1通りに寄る</td><td>全体</td></tr>
+  <tr><td>整形・テスト</td><td>外部ツールを選んで組み合わせる</td><td>標準ツールに入っている</td><td>1・10</td></tr>
+</table></div>
+<p>いちばん大きな違いは、実行のしかたです。{{figref exec-model}}を見てください。TypeScriptは <code>tsc</code> で型を取り除いたJavaScriptになり、それをNode.jsが実行します。Goは <code>go build</code> の時点で機械語になり、できた実行ファイルをOSが直接起動します。</p>
+{{fig exec-model|TypeScriptは実行時にNode.jsが要る。Goはビルドで機械語の実行ファイルになり、単体で動く。}}
+<aside class="note"><span class="nt">メモ</span><p>TypeScript 7 のコンパイラ（<code>tsc</code>）は、Goで実装されています。この教材でTypeScriptの型検査に使っているのも、そのGo製の <code>tsc</code> です。</p></aside>
+
+<h2 id="ch01-install"><span class="sec">1.2</span>インストールを確認する</h2>
+<p>Goは公式サイト（go.dev）のインストーラで入れられます。macOSでHomebrewを使っているなら <code>brew install go</code> でも入ります。入ったら、バージョンを確認します。</p>
+{{term ch01/version.term}}
+<p>表示されるバージョンとOSは、手元の環境によって変わります。この教材は Go 1.24 で検証しています。1.23より古い場合は、新しくしてください。第2章の <code>for i := range 3</code> は1.22以降、第3章の <code>maps.Keys</code> と <code>slices.Sorted</code> の組み合わせは1.23以降で動きます。</p>
+<p>エディタはVS Codeに公式のGo拡張機能を入れるのが手軽です。保存するたびに整形と import の整理が自動で走ります。</p>
+
+<h2 id="ch01-hello"><span class="sec">1.3</span>最初のプログラム</h2>
+<p>同じ「1行表示するだけ」のプログラムを並べます。</p>
+{{cmp ch01/hello/hello.ts ch01/hello/main.go}}
+<p>Goのほうが行数は多くなります。3つの部分に分かれています。</p>
+<ul>
+  <li><code>package main</code>：このファイルが属するパッケージの名前です。<code>main</code> という名前のパッケージだけが実行ファイルになります。</li>
+  <li><code>import "fmt"</code>：標準ライブラリの <code>fmt</code> パッケージを使う宣言です。<code>fmt</code> は書式付きの入出力を担当します。</li>
+  <li><code>func main()</code>：プログラムの開始点です。<code>main</code> パッケージの <code>main</code> 関数から実行が始まります。TypeScriptのように、ファイルの先頭から順に実行されるわけではありません。</li>
+</ul>
+<p>文の終わりにセミコロンは書きません。インデントはタブです。どちらも、あとで出てくる <code>gofmt</code> が自動でそろえるので、気にする必要はありません。</p>
+<p>では動かします。<code>hello</code> フォルダに <code>main.go</code> を置き、次の順に実行します。</p>
+{{term ch01/hello.term}}
+<ol>
+  <li><code>go mod init</code> で、このフォルダをモジュールにします。<code>go.mod</code> というファイルができます。<code>package.json</code> にあたるものです（1.4節で説明します）。</li>
+  <li><code>go run .</code> は、いまのフォルダのパッケージをビルドして、すぐ実行します。</li>
+  <li><code>go build</code> は、実行ファイル <code>hello</code> を作ります（Windowsでは <code>hello.exe</code>）。</li>
+  <li><code>./hello</code> で、できたファイルを直接実行します。この時点で、Goのインストールはもう要りません。</li>
+</ol>
+{{fig run-vs-build|go run は一時的にビルドして実行して捨てる。go build は実行ファイルを残す。}}
+<p>実行ファイルのサイズは、この環境では2.2MBでした（OSやバージョンで変わります）。1行表示するだけにしては大きく感じるかもしれません。理由は{{figref binary-anatomy}}のとおりです。</p>
+{{fig binary-anatomy|Node.jsアプリは本体・node_modules・JSの3つが要る。Goは1つの実行ファイルにランタイムまで入る。}}
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>ランタイム</dfn>は、Goのプログラムが動いているあいだ裏で働く仕組みの総称。すべての実行ファイルに組み込まれる。メモリの確保と回収（GC）、goroutineの切り替え（スケジューラ）を受け持つ。</p>
+<p class="src">出典：<a href="https://go.dev/doc/gc-guide">A Guide to the Go Garbage Collector</a></p>
+</aside>
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>Goの実行ファイルには、あなたのコードのほかに、使った標準ライブラリとランタイムが入っています。Node.jsでいえば、V8とイベントループにあたる部分を、実行ファイルごとに抱えている形です。ランタイムが実際に何をしているかは、1.7節で見ます。</p>
+<p>そのかわり、動かす先には何もインストールしなくて済みます。コンテナイメージに実行ファイル1つだけを入れる構成が取れるので、イメージが小さく、起動も速くなります。</p>
+</aside>
+<p>もう1つの利点は、別のOS向けのビルドが環境変数だけでできることです。次の例は、Linux上でWindows用とmacOS（Apple Silicon）用の実行ファイルを作っています。</p>
+{{term ch01/cross.term}}
+
+<h2 id="ch01-module"><span class="sec">1.4</span>モジュールとパッケージ</h2>
+<p>Goのコードは、パッケージとモジュールの2段階でまとめます。どちらも日常的に使う言葉ですが、Goでは意味がはっきり決まっています。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>パッケージ</dfn>は、同じフォルダにあり、一緒にコンパイルされるソースファイルの集まり。</p>
+<p><dfn>モジュール</dfn>は、まとめてリリースされ、バージョンが付けられ、配布されるパッケージの集まり。</p>
+<p class="src">出典：<a href="https://go.dev/ref/mod">Go Modules Reference</a></p>
+</aside>
+<p>言い換えると、<mark>パッケージはコンパイルの単位、モジュールは配布とバージョンの単位</mark>です。1つのモジュールに、ふつうは複数のパッケージが入ります。</p>
+{{fig module-tree|モジュールの中にパッケージ（フォルダ）があり、パッケージの中にファイルがある。}}
+<p>モジュールのまわりには、対になる用語がいくつかあります。エラーメッセージや公式ドキュメントはこの言葉で書かれているので、ここで区別しておきます。</p>
+<div class="tw"><table>
+  <tr><th>用語</th><th>定義</th><th>この章の例</th></tr>
+  <tr><td>モジュールパス</td><td>モジュールの正式な名前。<code>go.mod</code>の<code>module</code>行で宣言する。モジュール内のパッケージのパスは、すべてこの名前から始まる</td><td><code>example.com/hello</code></td></tr>
+  <tr><td>モジュールのルート</td><td><code>go.mod</code>が置かれているフォルダ</td><td><code>hello</code>フォルダ</td></tr>
+  <tr><td>メインモジュール</td><td><code>go</code>コマンドを実行したフォルダを含むモジュール。いまビルドしている自分のモジュール</td><td><code>example.com/hello</code></td></tr>
+  <tr><td>パッケージパス</td><td>モジュールパスに、ルートからのフォルダ名をつないだもの。<code>import</code>に書く文字列で、importパスとも呼ぶ</td><td><code>example.com/hello/greet</code></td></tr>
+  <tr><td>パッケージ名</td><td>ソースファイルの先頭の<code>package</code>行に書く名前。コードの中で使う</td><td><code>greet</code></td></tr>
+  <tr><td>バージョン</td><td>モジュールのある時点の中身に付けた、あとから変えられない名前。<code>v1.2.3</code>の形で書く</td><td>外部のモジュールで使う</td></tr>
+</table></div>
+<p>パッケージパスとパッケージ名は別のものです。<code>import</code>に書くのはパス、コードの中で使うのは名前です。パスの最後の要素と名前を同じにするのが慣習なので、ふだんは意識せずに済みます。</p>
+<p>モジュールパスには、そのモジュールを取得できる場所を書きます。GitHubで公開するなら<code>github.com/ユーザー名/リポジトリ名</code>です。公開しない練習用のコードなら、この教材のように<code>example.com/hello</code>という仮の名前でかまいません。</p>
+
+<h3>go.modの中身</h3>
+<p>モジュールを定義しているのが<code>go.mod</code>です。1行に1つの指示を書きます。</p>
+{{code ch01/greetapp/go.mod|go.mod}}
+<div class="tw"><table>
+  <tr><th>行</th><th>意味</th></tr>
+  <tr><td><code>module</code></td><td>このモジュールのモジュールパス。1つの<code>go.mod</code>に必ず1つ書く</td></tr>
+  <tr><td><code>go</code></td><td>このモジュールが必要とするGoの最低バージョン。使える言語機能と、バージョンで変わる挙動もこの行で決まる</td></tr>
+  <tr><td><code>require</code></td><td>依存するモジュールと、その最低バージョン。外部のパッケージを使うと追加される</td></tr>
+</table></div>
+<p><code>go</code>行は飾りではありません。指定より新しい言語機能を使うとコンパイルエラーになり、バージョンによって動きが変わる機能はこの行に従います。第2章の2.10節で、この1行を変えるだけで同じコードの出力が変わる例を示します。</p>
+
+<h3>パッケージを分ける</h3>
+<p>あいさつ文を作る処理を、<code>greet</code>パッケージに分けます。</p>
+{{code ch01/greetapp/greet/greet.go|greet/greet.go}}
+{{code ch01/greetapp/main.go|main.go}}
+<ol>
+  <li><code>import</code>に書くのはパッケージパスです。モジュールパス<code>example.com/hello</code>に、フォルダ名<code>greet</code>をつないでいます。<code>"./greet"</code>のような相対パスでは書きません。</li>
+  <li>使うときは<code>greet.Hello(...)</code>と、パッケージ名を前に付けます。</li>
+  <li>大文字で始まる<code>Hello</code>は外から使えます。小文字で始まる<code>prefix</code>は、<code>greet</code>パッケージの中でしか使えません。</li>
+</ol>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>公開された名前</dfn>は、先頭の文字がUnicodeの大文字で、パッケージの直下で宣言された名前、またはフィールド名かメソッド名であるもの。それ以外の名前は、宣言したパッケージの中からしか使えない。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptでは1ファイルが1モジュールで、ファイルごとに<code>import</code>と<code>export</code>を書きます。Goでは1フォルダが1パッケージです。同じフォルダのファイルどうしは、importなしで互いの関数や型を使えます。非公開の名前も、同じパッケージの中なら見えます。<code>export</code>にあたるキーワードはなく、名前の先頭の大文字と小文字で決まります。</p>
+<p>また、パッケージAがBをimportし、BがAをimportする循環は、Goではコンパイルエラーになります。依存の向きを一方向にそろえる設計が、言語から求められます。</p>
+</aside>
+
+<h3>依存のバージョンの決まり方</h3>
+<p>外部のパッケージを使うときは<code>go get パッケージパス</code>を実行します。<code>go.mod</code>の<code>require</code>に依存が書き込まれ、<code>go.sum</code>にその内容のハッシュが記録されます。</p>
+<p><code>require</code>に書くバージョンは「これ以上」という最低ラインです。同じモジュールが複数の経路から要求されたときは、要求された中でいちばん新しいものが1つだけ選ばれます。誰も要求していない新しいバージョンが、勝手に選ばれることはありません。この決め方を最小バージョン選択（MVS）と呼びます。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>npmは、<code>^1.2.3</code>のような範囲に合う最新を入れ、その結果をロックファイルに固定します。Goには範囲の指定がなく、<code>go.mod</code>だけからビルドに使うバージョンが一意に決まります。依存先が新しいバージョンを公開しても、<code>go.mod</code>を変えない限り、ビルドの中身は変わりません。</p>
+</aside>
+<div class="tw"><table>
+  <tr><th>npm</th><th>Go</th><th>違い</th></tr>
+  <tr><td><code>package.json</code></td><td><code>go.mod</code></td><td>スクリプト欄はない。依存とGoのバージョンだけを書く</td></tr>
+  <tr><td><code>package-lock.json</code></td><td><code>go.sum</code></td><td>バージョンの固定ではなく、内容のハッシュの記録。改ざんを検出する</td></tr>
+  <tr><td><code>npm install</code></td><td><code>go mod tidy</code></td><td>コードがimportしているものに合わせて<code>go.mod</code>を整える</td></tr>
+  <tr><td><code>node_modules/</code></td><td>モジュールキャッシュ</td><td>プロジェクトの中には置かれない。マシン全体で共有される</td></tr>
+</table></div>
+
+<h2 id="ch01-tools"><span class="sec">1.5</span>標準ツール</h2>
+<p>TypeScriptでは、整形にPrettier、静的検査にESLint、テストにJestやVitestと、道具を選んで設定します。Goでは、これらが <code>go</code> コマンドに最初から入っています。</p>
+<div class="tw"><table>
+  <tr><th>役割</th><th>TypeScriptでよく使うもの</th><th>Go</th></tr>
+  <tr><td>整形</td><td>Prettier</td><td><code>gofmt</code>（<code>go fmt</code>）。設定項目はない</td></tr>
+  <tr><td>静的検査</td><td>ESLint</td><td><code>go vet</code></td></tr>
+  <tr><td>型検査</td><td><code>tsc</code></td><td><code>go build</code>（コンパイルに含まれる）</td></tr>
+  <tr><td>テスト</td><td>Jest、Vitest</td><td><code>go test</code></td></tr>
+  <tr><td>そのまま実行</td><td><code>tsx</code>、<code>node</code></td><td><code>go run</code></td></tr>
+</table></div>
+
+<h3>gofmtで書き方をそろえる</h3>
+<p><code>gofmt</code> は、コードを決まった形に整えます。インデント幅や波かっこの位置を選ぶ設定はありません。左の崩れたコードが、右の形になります。</p>
+<div class="cmp"><div>{{code ch01/messy_raw.go|整形前}}</div><div>{{outcode ch01/messy_raw.go|gofmt 後}}</div></div>
+<p>設定がないので、チームで書き方を議論する必要がありません。どのプロジェクトのGoコードも同じ見た目になり、他人のコードが読みやすくなります。</p>
+
+<h3>go vetで怪しいコードを見つける</h3>
+<p>次のコードは、数値用の <code>%d</code> に文字列を渡しています。コンパイルは通りますが、<code>go vet</code> が指摘します。</p>
+{{run ch01/printf_vet.go}}
+<p>このまま実行すると <code>%!d(string=three) items</code> と表示されます。エラーにはならず、おかしな文字列が出るだけなので、実行時には気づきにくい種類のミスです。</p>
+
+<h3>go testでテストを実行する</h3>
+<p>テストは、対象と同じフォルダに <code>_test.go</code> で終わるファイルを置いて書きます。</p>
+{{code ch01/greetapp/greet/greet_test.go|greet/greet_test.go}}
+<ul>
+  <li>関数名は <code>Test</code> で始め、引数は <code>t *testing.T</code> です。</li>
+  <li><code>expect(...).toBe(...)</code> のような検証用の関数は、標準にはありません。<code>if</code> で比べ、違っていたら <code>t.Errorf</code> で報告します。</li>
+  <li><code>%q</code> は文字列を引用符付きで表示する書式です。空白や空文字列の違いが見やすくなります。</li>
+</ul>
+<p>フォルダの構成を確かめてから、実行・検査・テストを順に走らせます。<code>./...</code> は「このフォルダ以下のすべてのパッケージ」という意味です。</p>
+{{term ch01/greetapp.term}}
+<p><code>go vet</code> は、問題がなければ何も表示しません。<code>go test</code> の末尾の秒数は、実行のたびに変わります。</p>
+
+<h2 id="ch01-strict"><span class="sec">1.6</span>コンパイラは厳しい</h2>
+<p>Goのコンパイラは、使っていない変数と、使っていない import を<strong>エラー</strong>にします。警告ではないので、直すまで実行できません。</p>
+{{run ch01/unused_err.go}}
+<p>メッセージは「ファイル名:行:列: 内容」の形です。上の例は、5行目の <code>"os"</code> が import されているのに使われていないこと、9行目の変数 <code>x</code> が宣言されているのに使われていないことを伝えています。</p>
+<p>使われないコードが残らないので、あとから読む人が迷いません。importの足し引きは、エディタのGo拡張が保存時に自動で行うので、手で直す場面はほとんどありません。</p>
+<aside class="note"><span class="nt">メモ</span><p>書きかけのコードで一時的にエラーを避けたいときは、<code>_ = x</code> と書きます。<code>_</code>（アンダースコア）は「値を捨てる」ための特別な名前で、この先もよく出てきます。</p></aside>
+
+<h2 id="ch01-runtime"><span class="sec">1.7</span>実行時に動いているもの</h2>
+<p>実行ファイルの中にはランタイムが入っている、と1.3節で述べました。ここでは、そのランタイムが何をしているのかを先に見ておきます。<code>go</code>や<code>sync.WaitGroup</code>の書き方は第7章で扱うので、ここでは動きだけを追ってください。</p>
+
+<h3>mainが呼ばれるまで</h3>
+{{fig startup-flow|実行ファイルを起動すると、ランタイムの準備、変数の初期化、init、mainの順に進む。}}
+{{run ch01/initorder.go}}
+<p>実行ファイルを起動すると、最初にランタイムが準備を済ませます。そのあと、パッケージの変数の初期化、<code>init</code>関数、<code>main</code>関数の順に進みます。importしているパッケージがあれば、そちらの初期化が先です。</p>
+<p><code>main</code>関数が戻ると、プログラムは終了します。このとき、ほかの処理が動いていても待ちません。</p>
+{{run ch01/mainexit.go}}
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>Node.jsは、タイマーや通信が残っているあいだプロセスが終わりません。Goは<code>main</code>が戻った時点で終わります。上の例では、裏で動かした処理の表示が出ていません。裏で動かした処理の完了は、自分で待つ必要があります。</p>
+</aside>
+
+<h3>goroutineとスケジューラ</h3>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>goroutine</dfn>は、ランタイムが管理する軽い実行の流れ。関数呼び出しの前に<code>go</code>と書くと、その関数が新しいgoroutineで動き出す。</p>
+<p><dfn>スケジューラ</dfn>は、多数のgoroutineを少数のOSスレッドに割り当てて実行させる、ランタイムの部品。</p>
+</aside>
+<p>Node.jsは、1本のスレッドがイベントループを回し、待ち行列の処理を1つずつ実行します。Goは、goroutineを複数のOSスレッドに載せ、<mark>複数のCPUコアで同時に実行します</mark>。</p>
+{{fig eventloop-vs-gmp|Node.jsは1本のスレッドが待ち行列を1つずつ処理する。GoはgoroutineをPの数だけ同時に、複数のCPUコアで実行する。}}
+<p>図のG・M・Pは、ランタイムの中での呼び名です。</p>
+<div class="tw"><table>
+  <tr><th>記号</th><th>実体</th><th>数</th></tr>
+  <tr><td>G</td><td>goroutine。実行したい処理と、そのためのスタック</td><td>作った数だけ。数千、数万でもよい</td></tr>
+  <tr><td>M</td><td>OSのスレッド。CPUで命令を実行する</td><td>必要に応じてランタイムが用意する</td></tr>
+  <tr><td>P</td><td>Goのコードを実行するための枠。MはPを持っているあいだだけ、goroutineを実行できる</td><td><code>GOMAXPROCS</code>の数。既定ではCPUコアの数</td></tr>
+</table></div>
+<p>同時に実行されるgoroutineは、最大でPの数までです。残りのgoroutineは、Pごとの待ち行列で順番を待ちます。待ち行列が空になったPは、ほかのPの行列から仕事を分けてもらいます。</p>
+
+<h3>待つ処理は書き方が違い、結果は同じ</h3>
+<p>100ミリ秒待つ処理を1000個、同時に動かします。</p>
+{{cmprun ch01/sleepers.ts ch01/sleepers.go}}
+<p>どちらも、100ミリ秒と少しで1000個が終わります。違うのは書き方です。TypeScriptでは、待つ関数は<code>Promise</code>を返し、呼ぶ側は<code>await</code>で受けます。Goでは、<code>time.Sleep</code>を普通の関数として呼ぶだけです。</p>
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>goroutineが<code>time.Sleep</code>や通信の待ちに入ると、スケジューラはそのgoroutineを脇に置き、同じスレッドで別のgoroutineを動かします。待ちが終わると、goroutineは待ち行列に戻されます。コードは「止まって待つ」形で書きますが、OSのスレッドは止まっていません。Node.jsが<code>await</code>の位置で行っている切り替えを、Goはランタイムが関数呼び出しの内側で行っています。</p>
+<p>そのため、Goには<code>async</code>な関数と普通の関数の区別がありません。どの関数も、<code>go</code>を付ければ並行に動かせます。</p>
+</aside>
+
+<h3>計算し続ける処理は結果が違う</h3>
+<p>次は、待ちのない計算を4回行います。左がTypeScript、右がGoです。</p>
+<div class="cmp"><div>{{run ch01/cpu.ts}}</div><div>{{code ch01/cpu/main.go|main.go}}</div></div>
+{{term ch01/cpu.term}}
+<p>TypeScriptでは、<code>Promise.all</code>にしても時間はほとんど変わりません。スレッドが1本なので、計算は結局1つずつ実行されます。</p>
+<p>Goでは、4つのgoroutineが2つのCPUコアに分かれて同時に実行され、時間が短くなりました（この環境のコアは2つです）。2回目は、環境変数<code>GOMAXPROCS</code>でPの数を1に絞っています。同じコードでも、同時に実行されるgoroutineが1つになり、goroutineにしても時間はほとんど縮まなくなります。</p>
+<aside class="note perf"><span class="nt">書き方で変わる</span>
+<p>goroutineにして速くなるのは、CPUコアが空いているときの計算だけです。通信やDBのような待ちが中心の処理は、goroutineを増やしても1件1件は速くなりません。同時に扱える件数が増えます。計算が中心の処理は、コアの数を超えてgoroutineを増やしても速くなりません。</p>
+<p>なお、同じループでTypeScriptとGoの所要時間が違うのは、処理系の最適化の差です。この例で比べているのは、言語の速さではなく、同時に実行されるかどうかです。</p>
+</aside>
+
+<h3>メモリの回収</h3>
+<p>ランタイムのもう1つの仕事が、メモリの回収です。Goでは、使い終わったメモリを自分で解放しません。GC（ガベージコレクタ）が、もう使われていない値を見つけて回収します。考え方はJavaScriptと同じですが、Goでは、どの値がGCの対象になるかが書き方で変わります。第2章の2.9節で、計測しながら確かめます。</p>
+
+<h2 id="ch01-ex"><span class="sec">1.8</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>自分の実行ファイルを作る</h3>
+  <p><code>main.go</code> を書き換えて好きな文を表示し、<code>go build</code> で実行ファイルを作ってください。サイズを確認し、さらに別のOS向けにもビルドしてみてください。</p>
+  <details><summary>解答の手順</summary>
+  <p>1.3節の手順のとおりです。<code>fmt.Println</code> の引数を変え、<code>go build</code> のあと <code>du -h hello</code> でサイズを見ます。別のOS向けは <code>GOOS</code> と <code>GOARCH</code> を指定します。対応している組み合わせは <code>go tool dist list</code> で一覧できます。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>関数とテストを追加する</h3>
+  <p><code>greet</code> パッケージに、<code>"Bye, 名前!"</code> を返す関数 <code>Bye</code> を追加し、そのテストも書いてください。<code>go test -v ./greet</code> で、テストごとの結果を表示できます。</p>
+  <details><summary>解答</summary>
+  {{code ch01/greetans/greet/greet.go|greet/greet.go}}
+  {{code ch01/greetans/greet/greet_test.go|greet/greet_test.go}}
+  {{term ch01/greetans.term}}
+  <p>テスト側では <code>if got, want := ...; got != want</code> と書いています。<code>if</code> の条件の前に短い文を置く書き方で、第2章で説明します。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>非公開の関数を外から呼ぶ</h3>
+  <p><code>main.go</code> から <code>greet.prefix()</code> を呼ぶと、どうなるでしょうか。予想してから試してください。</p>
+  <details><summary>解答</summary>
+  {{term ch01/greetpriv.term}}
+  <p>コンパイルエラーになります。<code>prefix</code> は小文字で始まるので、<code>greet</code> パッケージの外からは見えません。メッセージが「存在しない」ではなく「公開されていない」と伝えている点にも注目してください。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li>Goは<code>go build</code>で機械語の実行ファイルになる。ランタイムも中に入るので、動かす先にGoは要らない。</li>
+  <li>パッケージは、同じフォルダで一緒にコンパイルされるファイルの集まり。モジュールは、まとめてバージョンを付けて配布するパッケージの集まり。</li>
+  <li><code>import</code>に書くのはパッケージパス（モジュールパス＋フォルダ）。大文字で始まる名前だけが公開される。</li>
+  <li><code>go.mod</code>の<code>go</code>行は、言語の機能と挙動を決める。依存のバージョンは<code>go.mod</code>から一意に決まる。</li>
+  <li>整形（<code>gofmt</code>）、検査（<code>go vet</code>）、テスト（<code>go test</code>）は標準で付いてくる。使っていない変数とimportはコンパイルエラーになる。</li>
+  <li>ランタイムのスケジューラは、goroutineを複数のCPUコアで同時に実行する。待つ処理も計算も、普通の関数として書く。</li>
+  <li><code>main</code>が戻るとプログラムは終わる。ほかのgoroutineは待たれない。</li>
+</ul></div>

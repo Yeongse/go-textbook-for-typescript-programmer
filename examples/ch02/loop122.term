@@ -1,0 +1,3 @@
+#cwd ch02/loop122
+cat go.mod
+go run .

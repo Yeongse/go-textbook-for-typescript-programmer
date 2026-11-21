@@ -1,0 +1,2 @@
+./truthy_err.go:8:5: non-boolean condition in if statement
+./truthy_err.go:11:6: invalid operation: operator ! not defined on s (variable of type string)

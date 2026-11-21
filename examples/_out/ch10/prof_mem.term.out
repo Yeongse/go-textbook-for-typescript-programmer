@@ -1,0 +1,12 @@
+$ go test -bench Slow -memprofile mem.out > /dev/null
+$ go tool pprof -sample_index=alloc_space -top -cum -nodecount=8 prof.test mem.out 2>/dev/null | sed -n "5,14p"
+Showing nodes accounting for 52.51MB, 3.21% of 1638.12MB total
+Dropped 10 nodes (cum <= 8.19MB)
+Showing top 8 nodes out of 33
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%  1637.62MB   100%  example.com/prof.CountValidSlow
+         0     0%     0%  1632.50MB 99.66%  regexp.Compile (inline)
+         0     0%     0%  1632.50MB 99.66%  regexp.MustCompile
+   52.51MB  3.21%  3.21%  1632.50MB 99.66%  regexp.compile
+         0     0%  3.21%  1632.12MB 99.63%  example.com/prof.BenchmarkCountValidSlow
+         0     0%  3.21%  1632.12MB 99.63%  testing.(*B).runN

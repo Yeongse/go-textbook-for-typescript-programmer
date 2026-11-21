@@ -1,0 +1,8 @@
+$ go build -gcflags='-m -l' . 2>&1 | grep -v '^#'
+./main.go:8:14: leaking param: name
+./main.go:9:2: moved to heap: u
+./main.go:13:12: leaking param: u to result ~r0 level=0
+./main.go:18:12: leaking param content: users
+./main.go:19:13: make([]string, 0, len(users)) escapes to heap
+./main.go:26:12: users does not escape
+./main.go:37:17: []User{...} does not escape

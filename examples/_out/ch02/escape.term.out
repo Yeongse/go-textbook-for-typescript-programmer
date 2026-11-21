@@ -1,0 +1,6 @@
+$ go build -gcflags='-m -l' .
+# example.com/escape
+./main.go:19:2: moved to heap: c
+./main.go:24:13: ... argument does not escape
+./main.go:24:22: sumLocal() escapes to heap
+./main.go:24:38: newCounter().N escapes to heap

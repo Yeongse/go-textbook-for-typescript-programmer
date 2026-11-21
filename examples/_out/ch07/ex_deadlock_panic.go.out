@@ -1,0 +1,2 @@
+fatal error: all goroutines are asleep - deadlock!
+（以下、スタックトレースが続く）

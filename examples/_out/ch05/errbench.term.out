@@ -1,0 +1,11 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/errbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkNoError-2        	1000000000	         1.102 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSentinel-2       	1000000000	         0.8876 ns/op	       0 B/op	       0 allocs/op
+BenchmarkWrapped-2        	 6380532	       166.9 ns/op	      64 B/op	       3 allocs/op
+BenchmarkPanicRecover-2   	13626392	       106.9 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	example.com/errbench	6.002s

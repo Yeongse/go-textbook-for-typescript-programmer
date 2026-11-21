@@ -1,0 +1,1 @@
+./embed_err.go:20:7: cannot use u (variable of struct type User) as Entity value in argument to show

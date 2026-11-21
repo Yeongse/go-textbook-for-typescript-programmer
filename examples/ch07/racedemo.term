@@ -1,0 +1,4 @@
+#cwd ch07/racedemo
+go run .
+go run .
+go run -race . 2>&1 | head -13

@@ -1,0 +1,7 @@
+#cwd ch01/hello
+go mod init example.com/hello
+cat go.mod
+go run .
+go build
+du -h hello
+./hello

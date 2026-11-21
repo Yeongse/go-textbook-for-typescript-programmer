@@ -1,0 +1,2 @@
+./unused_err.go:5:2: "os" imported and not used
+./unused_err.go:9:2: declared and not used: x

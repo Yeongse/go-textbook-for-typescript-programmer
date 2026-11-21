@@ -1,0 +1,7 @@
+開始: GET /ok
+終了: GET /ok
+応答: 200
+開始: GET /boom
+recover: バグ
+終了: GET /boom
+応答: 500

@@ -1,0 +1,5 @@
+$ go run ./cmd/pool
+接続の上限6: 100ms、接続を待った回数0
+接続の上限2: 300ms、接続を待った回数4
+接続の上限1: 600ms、接続を待った回数5
+context deadline exceeded true

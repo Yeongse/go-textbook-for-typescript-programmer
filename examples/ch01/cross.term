@@ -1,0 +1,4 @@
+#cwd ch01/hello
+GOOS=windows GOARCH=amd64 go build -o hello.exe main.go
+GOOS=darwin GOARCH=arm64 go build -o hello-mac main.go
+ls hello.exe hello-mac

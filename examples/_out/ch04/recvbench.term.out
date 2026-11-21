@@ -1,0 +1,11 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/recvbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkSmallValue-2     	1000000000	         0.6715 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSmallPointer-2   	1000000000	         0.6804 ns/op	       0 B/op	       0 allocs/op
+BenchmarkBigValue-2       	71307577	        20.94 ns/op	       0 B/op	       0 allocs/op
+BenchmarkBigPointer-2     	1000000000	         0.7703 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	example.com/recvbench	3.870s

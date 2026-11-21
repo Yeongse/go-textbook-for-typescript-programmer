@@ -1,0 +1,7 @@
+nil
+int 42
+string "go"
+error boom
+other []int
+hello true
+0 false

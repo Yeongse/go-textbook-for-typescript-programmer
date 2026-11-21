@@ -1,0 +1,4 @@
+$ go build ./...
+package example.com/cycle/a
+	imports example.com/cycle/b from a.go
+	imports example.com/cycle/a from b.go: import cycle not allowed

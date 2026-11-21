@@ -1,0 +1,214 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第4章</span></div>
+  <h1>メソッドとinterface</h1>
+  <p class="lead">Goにはclassがない。データはstruct、ふるまいはメソッド、抽象はinterfaceと、3つに分けて書く。<mark>継承の代わりに埋め込み、implementsの代わりに暗黙の実装</mark>を使う。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li>型定義とエイリアスの違いを説明できる</li>
+    <li>値レシーバとポインタレシーバを選べる</li>
+    <li>埋め込みと継承の違いを説明できる</li>
+    <li>小さなinterfaceを、使う側に定義できる</li>
+    <li>interfaceの値の中身を図に描き、nilの落とし穴を避けられる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch04-type"><span class="sec">4.1</span>型を定義する</h2>
+<p>第3章では、<code>type Point struct { ... }</code>のようにstructに名前を付けました。<code>type</code>は、struct以外の型にも使えます。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>型定義</dfn>（<code>type T U</code>）は、<code>U</code>と同じ基底型と演算を持つ、新しい別の型を作る。作られた型を<dfn>定義型</dfn>と呼ぶ。定義型は、もとにした型を含め、ほかのどの型とも異なる。</p>
+<p><dfn>エイリアス宣言</dfn>（<code>type A = T</code>）は、型<code>T</code>に別の名前を付ける。新しい型は作らない。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<p>IDの取り違えを例にします。ユーザーIDと注文IDを、どちらも整数で持っているとします。</p>
+{{cmprun ch04/typedef.ts ch04/typedef_err.go}}
+<p>TypeScriptの<code>type UserID = number</code>は、<code>number</code>に別名を付けているだけです。注文IDを渡しても型検査を通ります。Goの<code>type UserID int</code>は新しい型を作るので、<mark>取り違えがコンパイルエラーになります</mark>。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptは、型を形で比べます。形が同じなら、名前が違っても同じ型として扱います。Goの定義型は、名前で区別します。中身が同じ<code>int</code>でも、<code>UserID</code>と<code>OrderID</code>は別の型です。TypeScriptの<code>type A = B</code>に近いのは、Goではエイリアス宣言のほうです。</p>
+</aside>
+{{run ch04/typedef.go}}
+<p>定義型と、もとにした型のあいだは、<code>int(id)</code>のように変換を書けば行き来できます。エイリアスの<code>Seconds</code>は<code>int</code>そのものなので、<code>%T</code>の表示も<code>int</code>になっています。</p>
+<p>型定義の使いどころは2つあります。取り違えを防ぐことと、次の節で見るメソッドを付けることです。</p>
+
+<h2 id="ch04-method"><span class="sec">4.2</span>メソッド</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>メソッド</dfn>は、レシーバを持つ関数。<dfn>レシーバ</dfn>は、関数名の前のかっこに書く特別な引数で、メソッドがどの型に属するかを決める。</p>
+</aside>
+<p>口座を表す型を、TypeScriptのclassとGoのstructで書きます。</p>
+{{cmprun ch04/account.ts ch04/account.go}}
+<ol>
+  <li>Goにclassはありません。データはstructに書き、メソッドはstructの外に、関数として書きます。</li>
+  <li><code>func (a *Account) Deposit(...)</code>の<code>(a *Account)</code>がレシーバです。<code>this</code>にあたりますが、名前は自分で付けます。型名の頭文字を1〜2文字で付けるのが慣習です。</li>
+  <li>コンストラクタの構文はありません。<code>NewAccount</code>のように、<code>New</code>で始まる普通の関数を用意します。</li>
+  <li><code>private</code>はありません。小文字で始まる<code>balance</code>は、パッケージの外から読み書きできません。公開の単位はclassではなくパッケージです。</li>
+</ol>
+<p>メソッドを付けられるのは、同じパッケージで定義した型だけです。<code>int</code>や、ほかのパッケージの型には付けられません。</p>
+{{run ch04/nonlocal_err.go}}
+<p><code>int</code>にメソッドがほしいときは、<code>type Money int64</code>のように自分の型を定義して、そこに付けます。4.5節で例が出てきます。</p>
+
+<h3>メソッドは関数である</h3>
+<p>メソッドは、特別な仕組みではありません。レシーバを第1引数として受け取る関数です。</p>
+{{fig method-call|メソッド呼び出しは、レシーバを第1引数にした関数呼び出しと同じ意味になる。}}
+{{run ch04/method_func.go}}
+<p><code>(*Counter).Add</code>と書くと、レシーバを第1引数に取る関数が得られます。出力の2行目がその型です。<code>c.Add</code>と書くと、レシーバ<code>c</code>を覚えた関数が得られます。3通りの呼び方は、どれも同じ関数を呼んでいます。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>JavaScriptの<code>this</code>は、呼び出し方で決まります。メソッドを変数に取り出してコールバックに渡すと、<code>this</code>が失われます。Goの<code>c.Add</code>は、取り出した時点でレシーバを覚えているので、そのままコールバックに渡せます。</p>
+</aside>
+
+<h2 id="ch04-recv"><span class="sec">4.3</span>値レシーバとポインタレシーバ</h2>
+<p>レシーバは引数なので、第2章で見た「引数は必ずコピーされる」がそのまま当てはまります。</p>
+{{run ch04/receiver.go}}
+{{fig receiver-copy|値レシーバのメソッドは呼び出し元のコピーを受け取り、ポインタレシーバのメソッドは呼び出し元を指すアドレスを受け取る。}}
+<p>値レシーバの<code>IncValue</code>は、コピーを増やしているだけです。呼び出し元は変わりません。ポインタレシーバの<code>IncPointer</code>は、呼び出し元を書き換えます。</p>
+<p>呼ぶ側の書き方は、どちらも<code>c.メソッド()</code>で同じです。<code>c</code>が変数なら、コンパイラが<code>c.IncPointer()</code>を<code>(&amp;c).IncPointer()</code>に読み替えます。ポインタ<code>p</code>から値レシーバのメソッドを呼ぶときも、<code>(*p).IncValue()</code>に読み替えられます。</p>
+<p>どちらを選ぶかは、次の表で決めます。</p>
+<div class="tw"><table>
+  <tr><th>状況</th><th>選ぶもの</th><th>例</th></tr>
+  <tr><td>メソッドがレシーバを書き換える</td><td>ポインタ</td><td><code>Deposit</code>、<code>Push</code></td></tr>
+  <tr><td>structが大きい</td><td>ポインタ</td><td>設定、リクエスト全体</td></tr>
+  <tr><td>コピーしてはいけないものを持つ</td><td>ポインタ</td><td>ロック、接続、ファイル</td></tr>
+  <tr><td>小さくて、書き換えない値</td><td>値</td><td>金額、座標、日時</td></tr>
+  <tr><td>迷ったとき</td><td>ポインタ</td><td>1つの型の中では、どちらかにそろえる</td></tr>
+</table></div>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+<p>値レシーバは、呼ぶたびにレシーバをコピーします。16バイトの小さなstructと、1KBのデータを抱えたstructで比べます。</p>
+{{code ch04/recvbench/recv.go|recv.go}}
+{{term ch04/recvbench.term}}
+<p>小さなstructでは、値でもポインタでも差がありません。1KBのstructでは、値レシーバだけ時間が数十倍になっています。呼ぶたびに1KBをコピーしているからです。確保の回数（<code>allocs/op</code>）はどれも0回で、遅さの原因はコピーそのものです。</p>
+</aside>
+
+<h2 id="ch04-embed"><span class="sec">4.4</span>埋め込み</h2>
+<p>Goに継承はありません。共通のフィールドやメソッドを使い回したいときは、structの中に別のstructを<strong>埋め込みます</strong>。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>埋め込みフィールド</dfn>は、フィールド名を書かず、型名だけで宣言したフィールド。型名がそのままフィールド名になる。埋め込んだ型のフィールドとメソッドは、外側の型から直接使える。これを<dfn>昇格</dfn>と呼ぶ。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+{{cmprun ch04/embed.ts ch04/embed.go}}
+<p><code>u.ID</code>や<code>u.Describe()</code>と書けるので、継承に見えます。しかし中身は違います。</p>
+{{fig embed-layout|TypeScriptの継承はメソッドを親へ順に探す。Goの埋め込みは、外側のstructの中に内側のstructがそのまま入る。}}
+<p>Goの<code>User</code>は、<code>Entity</code>というフィールドを持っているだけです。<code>u.ID</code>は<code>u.Entity.ID</code>の省略形で、コンパイラが補っています。したがって、<mark>UserはEntityの一種ではありません</mark>。<code>Entity</code>を受け取る関数に<code>User</code>は渡せません。</p>
+{{run ch04/embed_err.go}}
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>継承は「UserはEntityである」という関係を作ります。埋め込みは「UserはEntityを持っている」という関係のまま、書き方だけを短くします。親のメソッドを子で上書きし、親のコードから子のメソッドが呼ばれる、という動きもありません。<code>Entity</code>のメソッドは、自分が<code>User</code>に埋め込まれていることを知りません。</p>
+<p>「どの型でも同じように扱いたい」という継承のもう1つの役割は、次のinterfaceが受け持ちます。</p>
+</aside>
+
+<h2 id="ch04-iface"><span class="sec">4.5</span>interface</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>interface型</dfn>は、メソッドの並びで決まる型。そのメソッドをすべて持つ型は、そのinterfaceを<dfn>実装</dfn>している。実装することを、型の側で宣言する必要はない。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+{{cmprun ch04/shape.ts ch04/shape.go}}
+<p><code>Rect</code>と<code>Circle</code>には、<code>Shape</code>という言葉がどこにも出てきません。<code>Area() float64</code>というメソッドを持っているので、<code>Shape</code>として扱えます。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptのinterfaceも、<code>implements</code>を書かなくても形が合えば代入できます。この点はGoと同じ感覚で使えます。違いは2つです。Goのinterfaceが見るのはメソッドだけで、フィールドは条件にできません。また、TypeScriptの型は実行時に消えますが、Goのinterfaceの値は、実行時にも中身の型を覚えています（4.6節）。</p>
+</aside>
+
+<h3>標準ライブラリの小さなinterface</h3>
+<p>Goのinterfaceは、メソッドが1つか2つの小さなものが中心です。標準ライブラリの代表的なものを挙げます。</p>
+<div class="tw"><table>
+  <tr><th>interface</th><th>メソッド</th><th>役割</th></tr>
+  <tr><td><code>error</code></td><td><code>Error() string</code></td><td>エラーを表す（第5章）</td></tr>
+  <tr><td><code>fmt.Stringer</code></td><td><code>String() string</code></td><td>表示用の文字列を返す</td></tr>
+  <tr><td><code>io.Reader</code></td><td><code>Read(p []byte) (n int, err error)</code></td><td>データを読み出す。ファイル、通信、メモリ上のデータを同じ形で扱う</td></tr>
+  <tr><td><code>io.Writer</code></td><td><code>Write(p []byte) (n int, err error)</code></td><td>データを書き込む</td></tr>
+</table></div>
+{{run ch04/stringer.go}}
+<p><code>Money</code>に<code>String</code>メソッドを付けると、<code>fmt.Println</code>がそれを使って表示します。<code>fmt</code>の側は<code>Money</code>を知りません。渡された値が<code>fmt.Stringer</code>を実装しているかを、実行時に調べています。</p>
+
+<h3>interfaceは使う側に置く</h3>
+<p>Javaなどでは、実装する側がinterfaceを用意します。Goでは、<mark>使う側が、自分に必要なメソッドだけをinterfaceとして定義する</mark>のが基本です。</p>
+{{run ch04/sender.go}}
+<p><code>Welcome</code>が必要としているのは、<code>Send</code>メソッド1つだけです。だから<code>Sender</code>はその1つだけを持ちます。本番用の型も、テスト用の型も、<code>Send</code>を持っていれば渡せます。型の側は<code>Sender</code>を知る必要がありません。</p>
+<p>テストで外部への通信を差し替えるときも、この形で足ります。専用のモック用ライブラリや、依存を注入する仕組みは要りません。</p>
+
+<h3>ポインタレシーバとinterface</h3>
+<p>interfaceに代入できるかどうかは、その型がどのメソッドを持っているかで決まります。ここで、値とポインタの違いが効いてきます。</p>
+{{run ch04/methodset_err.go}}
+<div class="tw"><table>
+  <tr><th>型</th><th>持っているメソッド</th></tr>
+  <tr><td><code>T</code>（値）</td><td>値レシーバのメソッドだけ</td></tr>
+  <tr><td><code>*T</code>（ポインタ）</td><td>値レシーバのメソッドと、ポインタレシーバのメソッドの両方</td></tr>
+</table></div>
+<p><code>Save</code>はポインタレシーバなので、値の<code>Doc{}</code>は<code>Saver</code>を実装していません。<code>&amp;d</code>を渡せば通ります。</p>
+{{run ch04/methodset.go}}
+<p>4.3節で、<code>c.IncPointer()</code>は<code>(&amp;c).IncPointer()</code>に読み替えられると述べました。その読み替えは、メソッドを直接呼ぶときだけ働きます。interfaceへの代入では働きません。エラーメッセージの<code>method Save has pointer receiver</code>を見たら、<code>&amp;</code>の付け忘れを疑ってください。</p>
+
+<h2 id="ch04-inside"><span class="sec">4.6</span>interfaceの内部</h2>
+<p>interface型の変数には、そのinterfaceを実装するどんな型の値でも入ります。大きさの違う値を、同じ変数にどうやって入れているのでしょうか。</p>
+{{run ch04/iface_value.go}}
+<p>何も入れていなくても、<code>Rect</code>を入れても、変数の大きさは16バイトです。64ビット環境の2ワードにあたります。</p>
+{{fig iface-value|interfaceの値は、型の情報とデータへのポインタの2ワードでできている。メソッドはメソッド表を引いて呼ぶ。}}
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>interfaceの値は、2つのポインタの組です。1つ目は、中身の型と、その型のメソッド表を指します。2つ目は、中身の値そのものを指します。値は別の場所に置かれるので、どんな大きさの型でも、変数の側は2ワードで済みます。</p>
+<p><code>s.Area()</code>を実行するときは、1つ目のポインタからメソッド表を引き、そこに書かれた関数（<code>Rect.Area</code>や<code>Square.Area</code>）を呼びます。どの関数が呼ばれるかは、実行時に決まります。<code>%T</code>で中身の型を表示できるのも、1つ目のポインタがあるからです。</p>
+</aside>
+<p>この作りは、速さに2つの影響を与えます。</p>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch04/ifacebench/call_test.go|call_test.go}}
+{{term ch04/ifacebench.term}}
+<ol>
+  <li>interfaceを通した呼び出しは、直接の呼び出しより数倍遅くなります。メソッド表を引いてから呼ぶ手間がかかるからです。それでも1回あたり数ナノ秒です。なお、直接の呼び出しなら、コンパイラが関数の中身を呼び出し元に展開して、呼び出し自体をなくせることがあります。interfaceを通すと、それができなくなります。</li>
+  <li>structをinterfaceの変数に入れると、ヒープへの確保が1回起きます。中身の値を、変数の外に置く必要があるからです。ポインタを入れる場合は、アドレスをそのまま持てるので、確保は起きません。</li>
+</ol>
+<p>第2章で、<code>fmt.Println</code>に渡した値はヒープに置かれると述べました。<code>fmt.Println</code>の引数の型が<code>any</code>というinterfaceだからです。</p>
+<p>ふだんのコードで気にする差ではありません。1秒に何百万回も通る場所で、値をinterfaceに入れ直していないかを見るときの知識です。</p>
+</aside>
+
+<h2 id="ch04-nil"><span class="sec">4.7</span>nilのinterface</h2>
+<p>interfaceが2ワードであることは、Goでいちばん有名な落とし穴につながります。</p>
+{{run ch04/nil_iface.go}}
+<p><code>check(false)</code>は失敗していないのに、<code>err == nil</code>が<code>false</code>になっています。</p>
+{{fig nil-iface|interfaceの値がnilと等しいのは、型の情報もデータも入っていないときだけ。}}
+<p><code>check</code>の中の<code>e</code>は、<code>*MyErr</code>型のnilです。これを<code>error</code>として返すと、「型は<code>*MyErr</code>、データはnil」というinterfaceの値になります。型の情報が入っているので、何も入っていないnilとは等しくなりません。出力の2行目で、中身の型が<code>*main.MyErr</code>になっているのが確認できます。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>エラーを返す関数は、戻り値の型を必ず<code>error</code>にします。失敗していないときは、<code>return nil</code>と書きます。具体的な型のポインタ変数を用意し、それを<code>error</code>として返す書き方は避けます。</p>
+</aside>
+
+<h2 id="ch04-assert"><span class="sec">4.8</span>型アサーションと型スイッチ</h2>
+<p>interfaceの値から、中身の具体的な型を取り出したいことがあります。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>型アサーション</dfn>（<code>x.(T)</code>）は、interfaceの値<code>x</code>の中身が型<code>T</code>であると主張し、その値を取り出す式。<code>v, ok := x.(T)</code>の形では、違っていたときに<code>ok</code>が<code>false</code>になる。1つだけ受け取る形では、違っていたときにpanicする。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+{{cmprun ch04/assert.ts ch04/assert.go}}
+<p><code>any</code>は、メソッドを1つも要求しないinterfaceの別名です。どんな型の値でも入ります。TypeScriptの<code>unknown</code>にあたります。</p>
+<p><code>switch x := v.(type)</code>は型スイッチです。<code>case</code>に型を書き、合った<code>case</code>の中では<code>x</code>がその型になります。TypeScriptの<code>typeof</code>による絞り込みにあたります。</p>
+{{run ch04/assert_panic.go}}
+<p>1つだけ受け取る形は、型が違うとpanicします。中身の型に確信があるとき以外は、<code>ok</code>を受け取る形を使います。</p>
+<aside class="note"><span class="nt">メモ</span><p><code>any</code>を引数や戻り値に使うと、コンパイラの型検査が効かなくなります。「どの型でも同じ処理をしたい」という場面の多くは、第6章のジェネリクスで型を保ったまま書けます。</p></aside>
+
+<h2 id="ch04-ex"><span class="sec">4.9</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>スタックを型にする</h3>
+  <p>第3章の練習問題では、<code>push</code>と<code>pop</code>を関数で書きました。これを<code>IntStack</code>という型のメソッドに書き直してください。<code>Push</code>、<code>Pop</code>、<code>Len</code>の3つを用意します。</p>
+  <details><summary>解答</summary>
+  {{run ch04/ex_stack.go}}
+  <p><code>Push</code>と<code>Pop</code>は中のsliceを書き換えるので、ポインタレシーバにします。<code>Len</code>は書き換えませんが、1つの型の中ではそろえるという方針で、同じくポインタレシーバにしています。<code>var s IntStack</code>と宣言しただけで使えるのは、中のsliceのゼロ値（nil）にそのまま<code>append</code>できるからです。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>いちばん大きい図形</h3>
+  <p><code>Shape</code>のsliceを受け取り、面積がいちばん大きい図形を返す関数<code>largest</code>を書いてください。あわせて、図形を<code>fmt.Println</code>で表示したときに、種類と寸法がわかるようにしてください。</p>
+  <details><summary>解答</summary>
+  {{run ch04/ex_shapes.go}}
+  <p><code>best</code>は<code>Shape</code>型の変数なので、最初はnilです。空のsliceを渡すとnilのまま返ります。各図形に<code>String</code>メソッドを付けたので、<code>fmt.Println</code>が<code>fmt.Stringer</code>として表示しています。<code>Shape</code>に<code>String</code>は含めていない点に注目してください。表示のためのメソッドは、<code>largest</code>には要りません。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>nilのバグを直す</h3>
+  <p>次の<code>validate</code>は、問題のない入力でも、呼び出し側でエラーとして扱われてしまいます。理由を説明し、直してください。</p>
+  {{run ch04/ex_nilbug.go}}
+  <details><summary>解答</summary>
+  <p><code>validate</code>の戻り値の型が<code>*ValidationError</code>です。nilを返しても、それを<code>error</code>型の変数に入れた時点で、「型は<code>*ValidationError</code>、データはnil」のinterfaceになり、nilと等しくなくなります。戻り値の型を<code>error</code>に変えます。</p>
+  {{run ch04/ex_nilfix.go}}
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li><code>type T U</code>は新しい型を作る。<code>type A = T</code>は別名を付けるだけ。</li>
+  <li>メソッドは、レシーバを第1引数に取る関数。同じパッケージで定義した型にだけ付けられる。</li>
+  <li>書き換えるメソッド、大きなstructのメソッドは、ポインタレシーバにする。</li>
+  <li>埋め込みは、structの中にstructを入れて書き方を短くする仕組み。継承ではない。</li>
+  <li>interfaceはメソッドの並び。実装の宣言は書かない。小さく作り、使う側に置く。</li>
+  <li>interfaceの値は、型の情報とデータへのポインタの2ワード。値を入れるとヒープへの確保が起きることがある。</li>
+  <li>nilのポインタを入れたinterfaceは、nilと等しくない。エラーは<code>error</code>型で返し、成功なら<code>return nil</code>と書く。</li>
+</ul></div>

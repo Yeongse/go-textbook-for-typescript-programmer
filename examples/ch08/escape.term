@@ -1,0 +1,2 @@
+#cwd ch08/escape
+go build -gcflags='-m -l' . 2>&1 | grep -v '^#'

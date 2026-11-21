@@ -1,0 +1,3 @@
+0 0
+panic: assignment to entry in nil map
+（以下、スタックトレースが続く）

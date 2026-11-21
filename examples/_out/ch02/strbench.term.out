@@ -1,0 +1,9 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/strbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkConcat-2   	      69	  15436174 ns/op	53164008 B/op	    9999 allocs/op
+BenchmarkBuild-2    	   52242	     23009 ns/op	   46584 B/op	      16 allocs/op
+PASS
+ok  	example.com/strbench	2.523s

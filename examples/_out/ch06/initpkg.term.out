@@ -1,0 +1,5 @@
+$ go run .
+b の init
+a の init
+main の init
+main: a+b

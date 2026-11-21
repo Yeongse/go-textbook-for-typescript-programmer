@@ -1,0 +1,1 @@
+./typedef_err.go:17:19: cannot use oid (variable of int type OrderID) as UserID value in argument to find

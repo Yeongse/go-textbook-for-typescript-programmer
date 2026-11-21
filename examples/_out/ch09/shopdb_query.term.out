@@ -1,0 +1,5 @@
+$ go run ./cmd/query
+{alice 1000} <nil>
+find account carol: sql: no rows in result set
+true
+[{alice 1000} {bob 500}] <nil>

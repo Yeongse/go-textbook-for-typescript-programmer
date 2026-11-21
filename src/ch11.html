@@ -1,0 +1,213 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第11章</span></div>
+  <h1>台帳サービスを作る</h1>
+  <p class="lead">ここまでの内容を使って、口座のあいだの送金を記録する小さなサービスを作る。お金を扱うサービスでは、<mark>途中で失敗しても、同時に依頼が来ても、同じ依頼が2回来ても、残高が狂わない</mark>ことが求められる。その3つを、設計とテストで保証する。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li>金額を整数で扱い、送金を複式で記録できる</li>
+    <li>依存の向きがそろったパッケージ構成を組める</li>
+    <li>トランザクションで、複数の操作をひとまとめにできる</li>
+    <li>冪等キーで、同じ依頼の二重実行を防げる</li>
+    <li>保存先の実装を差し替え、同じテストを両方に実行できる</li>
+    <li>並行に実行しても不変条件が保たれることを、テストで確かめられる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch11-spec"><span class="sec">11.1</span>作るもの</h2>
+<p>作るのは、次の5つのAPIを持つサービスです。</p>
+<div class="tw"><table>
+  <tr><th>メソッドとパス</th><th>内容</th></tr>
+  <tr><td><code>POST /accounts</code></td><td>口座を作る</td></tr>
+  <tr><td><code>POST /deposits</code></td><td>外から口座へ入金する</td></tr>
+  <tr><td><code>POST /transfers</code></td><td>口座から口座へ送金する</td></tr>
+  <tr><td><code>GET /accounts/{id}</code></td><td>残高を見る</td></tr>
+  <tr><td><code>GET /accounts/{id}/entries</code></td><td>その口座の増減の記録を見る</td></tr>
+</table></div>
+<p>機能は少なくても、守るべき決まりははっきりしています。どんな順で、いくつ同時に依頼が来ても、次の4つが成り立たなければなりません。こうした、常に成り立つべき条件を<strong>不変条件</strong>と呼びます。</p>
+<ol>
+  <li>お金は、増えも減りもしない。全口座の残高の合計は、入金した額の合計に等しい。</li>
+  <li>残高は、負にならない。</li>
+  <li>送金は、全部行われるか、まったく行われないかのどちらか。送り元だけ減って、送り先が増えていない状態は存在しない。</li>
+  <li>同じ依頼は、何度届いても1回だけ実行される。</li>
+</ol>
+<p>この章のコードは、この4つを守るために書かれています。</p>
+
+<h2 id="ch11-money"><span class="sec">11.2</span>金額の表し方</h2>
+<p>最初に決めるのは、金額の型です。小数を使うと、次のことが起きます。</p>
+{{cmprun ch11/float.ts ch11/float.go}}
+<p>TypeScriptの<code>number</code>も、Goの<code>float64</code>も、同じ形式の浮動小数点数です。0.1のような小数は、2進数では正確に表せません。足すたびに、ごく小さな誤差が積もります。残高の比較や合計の検算が、合わなくなります。</p>
+<p>金額は、<mark>その通貨の最小の単位を1とする整数</mark>で持ちます。円なら1円、ドルなら1セントが1です。Goでは<code>int64</code>を使います。約922京まで表せるので、桁が足りなくなることはありません。</p>
+<aside class="note"><span class="nt">メモ</span><p>この章のサービスは、通貨を1種類だけ扱います。複数の通貨を扱うなら、金額と通貨コードを組にしたstructを作り、通貨の違う金額どうしを足せないようにします。最小の単位が何桁かは通貨によって違うので（円は0桁、ドルは2桁）、表示のときに通貨ごとの桁数で直します。</p></aside>
+
+<h2 id="ch11-double"><span class="sec">11.3</span>複式で記録する</h2>
+<p>残高を変えるとき、残高の数字を書き換えるだけでは、あとから「なぜこの残高になったのか」を確かめられません。そこで、増減を1行ずつ記録に残します。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>複式の記録</dfn>は、お金の移動を、「どこから減ったか」と「どこへ増えたか」の2行で残す方法。1回の移動の2行は、合計すると必ず0になる。この章では、1行を<dfn>Entry</dfn>と呼ぶ。</p>
+</aside>
+{{fig double-entry|1回の送金は、送り元の減少と送り先の増加の2行で記録する。2行の合計は必ず0になる。}}
+<p>この形にしておくと、検算ができます。ある口座のEntryを合計すれば、その口座の残高になるはずです。全部のEntryを合計すれば、0になるはずです。合わなければ、どこかに不具合があります。</p>
+<p>入金も同じ形で記録します。サービスの外を表す<code>external</code>という口座を1つ用意し、入金は「<code>external</code>から利用者の口座への送金」として扱います。<code>external</code>の残高は負になりますが、その絶対値が、これまでに外から入ってきた額の合計です。</p>
+<p>残高は、Entryの合計から毎回計算することもできます。しかし、記録が増えると遅くなるので、口座ごとに残高の数字も持ち、Entryを足すのと同じトランザクションの中で更新します。</p>
+
+<h2 id="ch11-layout"><span class="sec">11.4</span>パッケージの構成</h2>
+{{term ch11/ledger_tree.term}}
+{{fig ledger-layers|パッケージの依存は、すべて中心のledgerへ向かう。ledgerは、HTTPもDBも知らない。}}
+<div class="tw"><table>
+  <tr><th>パッケージ</th><th>役割</th><th>importするもの</th></tr>
+  <tr><td><code>ledger</code></td><td>型、エラー、業務の決まり（<code>Service</code>）。保存先に求める操作を<code>Store</code>として定義する</td><td>標準ライブラリだけ</td></tr>
+  <tr><td><code>memstore</code></td><td><code>Store</code>の実装。データをメモリに持つ</td><td><code>ledger</code></td></tr>
+  <tr><td><code>sqlstore</code></td><td><code>Store</code>の実装。<code>database/sql</code>を使う</td><td><code>ledger</code></td></tr>
+  <tr><td><code>httpapi</code></td><td>HTTPのリクエストを<code>Service</code>の呼び出しに直し、結果をJSONで返す</td><td><code>ledger</code></td></tr>
+  <tr><td><code>cmd/ledgerd</code></td><td><code>main</code>。部品を組み立てて起動する</td><td>全部</td></tr>
+</table></div>
+<p>第6章で見たとおり、すべて<code>internal</code>の下に置き、モジュールの外から使えないようにしています。</p>
+<p>要点は、中心の<code>ledger</code>が、ほかのどのパッケージもimportしていないことです。第4章の「interfaceは使う側に置く」に従い、<code>Store</code>を<code>ledger</code>の中で定義しました。保存先の実装のほうが、<code>ledger</code>をimportします。そのため、業務の決まりを、HTTPもDBもなしでテストできます。保存先をPostgreSQLに変えても、<code>ledger</code>は1行も変わりません。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>NestJSでは、<code>@Injectable()</code>を付けたクラスを、フレームワークが実行時に組み立てて注入します。Goでは、<code>main</code>の中で、下の層から順に<code>New...</code>を呼び、引数で渡していきます。組み立ては普通のコードなので、どの実装が使われるかは、<code>main</code>を読めばわかります。</p>
+</aside>
+
+<h2 id="ch11-service"><span class="sec">11.5</span>ServiceとStore</h2>
+{{code ch11/ledger/internal/ledger/ledger.go|internal/ledger/ledger.go}}
+<p>上から順に読みます。</p>
+<h3>エラー</h3>
+<p>起こりうる失敗を、パッケージの変数として並べています。第5章の「用意してある値と比べる」形です。呼び出し側は<code>errors.Is</code>で見分け、HTTPの層はこれを状態コードに対応させます。</p>
+<h3>StoreとTx</h3>
+<p><code>Store</code>は、保存先に求める操作です。読むだけの操作は<code>Store</code>に直接あります。書き込む操作は<code>Tx</code>に分け、<code>InTx</code>に渡した関数の中でしか呼べないようにしました。「トランザクションの外で残高を書き換える」というコードは、そもそも書けません。</p>
+<h3>applyの流れ</h3>
+<p><code>Deposit</code>と<code>Transfer</code>は、どちらも<code>apply</code>を呼びます。<code>apply</code>は、入力を確かめたあと、4つの操作を<code>InTx</code>の中で順に行います。</p>
+{{fig atomic-steps|送金の4つの操作は、1つのトランザクションにまとめる。途中で失敗したら、それまでの操作もすべて取り消す。}}
+<p>関数が<code>nil</code>を返せば、4つの操作がまとめて確定します。エラーを返せば、それまでに行った操作がすべて取り消されます。不変条件の3つ目「全部行われるか、まったく行われないか」は、この<code>InTx</code>が保証します。</p>
+<p>残高の確認は、<code>Debit</code>の中にあります。「残高が足りるかを確かめる」と「残高を減らす」を別々のメソッドにしていない点が重要です。理由は11.8節で説明します。</p>
+
+<h2 id="ch11-idem"><span class="sec">11.6</span>冪等性</h2>
+<p>第9章の練習問題で、失敗したリクエストをやり直すクライアントを書きました。送金のAPIに対してこれを行うと、問題が起きます。サーバーは送金を実行したのに、応答がクライアントに届く前に通信が切れたとします。クライアントには、成功したのか失敗したのかがわかりません。やり直せば二重に送金され、やり直さなければ送金されていないかもしれません。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>冪等</dfn>（べきとう）は、同じ操作を何度行っても、1回行ったときと結果が同じになる性質。</p>
+<p><dfn>冪等キー</dfn>は、クライアントが依頼ごとに付ける、重複のない識別子。サーバーは、同じキーの依頼を1回だけ実行する。</p>
+</aside>
+{{fig idempotency|応答が届かなかったクライアントは、同じキーでやり直す。サーバーは、処理済みのキーなら保存してある結果を返す。}}
+<p>このサービスでは、冪等キーをそのまま送金のIDにしています。仕組みは単純です。</p>
+<ol>
+  <li><code>apply</code>の①で、送金の記録を挿入します。IDは重複できないので、同じキーの2回目は<code>ErrDuplicate</code>で失敗します。トランザクションは取り消され、残高は変わりません。</li>
+  <li><code>ErrDuplicate</code>を受け取ったら、<code>replay</code>で、保存してある1回目の送金を読み出して返します。クライアントから見ると、2回目も成功です。</li>
+  <li>同じキーなのに、金額や口座が1回目と違っていたら、<code>ErrKeyReused</code>を返します。クライアントの不具合なので、黙って1回目の結果を返すより、知らせるべきです。</li>
+</ol>
+<p>「処理済みかを調べてから、実行する」という順にしていないことに注意してください。調べると実行のあいだに、同じキーの別のリクエストが割り込めるからです。<mark>先に挿入を試み、重複を保存先に判定させる</mark>ことで、同時に届いても1つだけが通ります。</p>
+
+<h2 id="ch11-mem"><span class="sec">11.7</span>Storeの実装：メモリ</h2>
+{{code ch11/ledger/internal/memstore/memstore.go|internal/memstore/memstore.go}}
+<p>第7章の<code>Mutex</code>で、3つのデータをまとめて守っています。</p>
+<p><code>InTx</code>は、鍵を取ったまま<code>fn</code>を実行します。ほかのgoroutineは、<code>fn</code>が終わるまで、読むことも書くこともできません。トランザクションが1つずつ順に実行されるので、割り込みは起きません。</p>
+<p>取り消しは、変更のたびに「元に戻す関数」をsliceに積んでおき、失敗したら逆の順に呼ぶことで実現しています。第2章で見た<code>defer</code>と同じ、後から積んだものを先に実行する順です。</p>
+<p>この実装は、プロセスを止めるとデータが消えます。本番には使えませんが、テストと手元での開発には十分です。そして、<code>Store</code>に求められる動きを、いちばん短く示す見本になります。</p>
+
+<h2 id="ch11-sql"><span class="sec">11.8</span>Storeの実装：SQL</h2>
+{{code ch11/ledger/internal/sqlstore/sqlstore.go|internal/sqlstore/sqlstore.go}}
+<p>第9章の<code>database/sql</code>の形そのままです。<code>InTx</code>は、<code>BeginTx</code>、<code>defer Rollback</code>、<code>Commit</code>の組を1か所にまとめたものです。<code>Service</code>の側は、トランザクションの始め方も終わり方も知りません。</p>
+<h3>確認と更新を1つの文にする</h3>
+<p><code>Debit</code>のSQLに注目してください。残高を読んで、足りるかを確かめ、足りれば減らす、という3手順にしていません。</p>
+{{fig cond-update|残高の確認と更新を別々に行うと、あいだに別の送金が割り込む。1つの文にまとめると、割り込めない。}}
+<p>第7章のデータ競合と同じ形の問題です。確認と更新のあいだに、別のトランザクションが同じ口座から引き落とすと、両方が「足りる」と判断して、残高が負になります。</p>
+<p><code>UPDATE ... WHERE id = ? AND balance &gt;= ?</code>と書くと、条件の判定と更新が、DBの中で1つの操作として行われます。同じ行を更新しようとする別のトランザクションは、先のトランザクションが終わるまで待たされ、そのあとの残高で条件を判定し直します。更新された行数が0なら、条件に合わなかったということです。</p>
+<h3>重複は一意制約に判定させる</h3>
+<p><code>InsertTransfer</code>は、挿入を試み、一意制約の違反だったら<code>ErrDuplicate</code>に直しています。前の節で述べた「先に挿入を試みる」の、DB側の実体です。違反かどうかの判定は、ドライバごとに方法が違うので、<code>isDuplicate</code>という関数に閉じ込めました。</p>
+<aside class="note"><span class="nt">メモ</span>
+<p>第9章と同じく、検証環境には本物のDBがないので、検証用のドライバ（<code>fakedb</code>）で動かしています。このドライバは、トランザクションを1つずつ順に実行します。</p>
+<p>PostgreSQLで動かすときに変わる点は3つです。ドライバをimportし、<code>sql.Open</code>の引数を変えること。プレースホルダを<code>$1</code>の形にすること。<code>isDuplicate</code>を、PostgreSQLのエラーコード（一意制約の違反は<code>23505</code>）を見る実装にすること。SQLの文と、Goのコードの構造は変わりません。</p>
+<p>本物のDBでは、ここで扱っていない現象も起きます。たとえば、AからBへの送金と、BからAへの送金が同時に走ると、互いに相手が更新した行を待って、デッドロックになることがあります。DBが検知して片方を失敗させるので、行を更新する順序を口座のIDの順にそろえて防ぐか、失敗した側をやり直します。練習問題で考えます。</p>
+</aside>
+
+<h2 id="ch11-test"><span class="sec">11.9</span>テスト</h2>
+<p>不変条件が守られていることを、テストで確かめます。<code>Store</code>の実装が2つあるので、同じテストを両方に実行します。</p>
+{{code ch11/ledger/internal/ledger/ledger_test.go|internal/ledger/ledger_test.go}}
+{{term ch11/ledger_testv.term}}
+<ol>
+  <li>テストのパッケージ名が<code>ledger_test</code>になっています。<code>_test</code>を付けると、同じフォルダにあっても別のパッケージとして扱われます。<code>memstore</code>と<code>sqlstore</code>は<code>ledger</code>をimportしているので、<code>package ledger</code>のテストからこの2つをimportすると循環になります。別のパッケージにすることで避けています。</li>
+  <li><code>eachStore</code>は、2つの実装それぞれについて、サブテストを作ります。実行結果の<code>/mem</code>と<code>/sql</code>がそれです。実装を足したら、ここに1行足すだけで、すべてのテストがその実装にも実行されます。</li>
+  <li><code>TestFailureChangesNothing</code>は、失敗した送金のあとで、残高が変わっていないことを確かめます。「送り先がない」のケースでは、送り元を減らしたあとで失敗するので、取り消しが働いていなければ、ここで落ちます。</li>
+  <li><code>t.Helper()</code>を呼んだ関数の中で失敗すると、失敗の行として、その関数を呼んだ側の行が表示されます。<code>wantBalance</code>のような、確かめるための関数に付けます。</li>
+</ol>
+<h3>同時に実行する</h3>
+<p><code>TestConcurrent</code>は、8つのgoroutineから、合計1600回の送金を同時に依頼します。送り元と送り先と金額は乱数で決め、残高が足りずに失敗するものも混ざります。冪等性を確かめるために、同じ依頼を2回ずつ送っています。</p>
+<p>終わったあとで確かめるのは、個々の結果ではなく、不変条件です。残高が負でないこと。口座ごとに、Entryの合計と残高が一致すること。全口座の合計が、最初の4000のままであること。</p>
+{{term ch11/ledger_test.term}}
+<p><code>-race</code>を付けて、データ競合も同時に調べています。</p>
+<aside class="note"><span class="nt">メモ</span><p>このテストが本当に不具合を見つけられるかも、確かめておきました。<code>memstore</code>の取り消しを外すと3つ、<code>sqlstore</code>の<code>Debit</code>から残高の条件を外すと5つのテストが失敗します。テストを書いたら、わざと実装を壊して、落ちることを見ておくと安心です。</p></aside>
+
+<h2 id="ch11-http"><span class="sec">11.10</span>HTTPの層</h2>
+{{code ch11/ledger/internal/httpapi/httpapi.go|internal/httpapi/httpapi.go}}
+<p>Handlerは、どれも同じ3段です。リクエストを読む。<code>Service</code>を呼ぶ。結果かエラーを書く。業務の決まりは、ここには1つもありません。</p>
+<p>リクエストの型は、Handlerの中で無名のstructとして定義しています。そのHandlerでしか使わないので、名前を付けてパッケージに並べる必要がありません。</p>
+<p><code>fail</code>が、エラーとHTTPの応答の対応を、1か所で受け持ちます。</p>
+<div class="tw"><table>
+  <tr><th>エラー</th><th>状態コード</th><th>意味</th></tr>
+  <tr><td><code>ErrInvalid</code></td><td>400</td><td>リクエストの形や値がおかしい。直さないと、何度送っても同じ</td></tr>
+  <tr><td><code>ErrAccountNotFound</code></td><td>404</td><td>指定した口座がない</td></tr>
+  <tr><td><code>ErrAccountExists</code>、<code>ErrKeyReused</code></td><td>409</td><td>いまの状態とぶつかる</td></tr>
+  <tr><td><code>ErrInsufficient</code></td><td>422</td><td>形は正しいが、業務の決まりで実行できない</td></tr>
+  <tr><td>それ以外</td><td>500</td><td>サーバー側の問題。やり直せば成功するかもしれない</td></tr>
+</table></div>
+<p>応答には、人が読む<code>message</code>とは別に、プログラムが判定するための<code>code</code>を入れています。クライアントは、メッセージの文面ではなく<code>code</code>で分岐します。想定していないエラーは、詳細をログに残し、外には<code>internal error</code>とだけ返します。SQLの文やファイルのパスが、エラーメッセージを通じて外に漏れるのを防ぐためです。</p>
+<p>この層のテストは、第10章の<code>httptest</code>で書いています。口座を作る、入金する、送金する、同じキーでもう一度送る、という一連の流れを、状態コードとエラーコードで確かめるものです。前の節の実行結果の<code>httpapi</code>の行が、それです。</p>
+
+<h2 id="ch11-main"><span class="sec">11.11</span>組み立てて動かす</h2>
+{{code ch11/ledger/cmd/ledgerd/main.go|cmd/ledgerd/main.go}}
+<ol>
+  <li><code>main</code>は、<code>run</code>を呼んで、エラーなら表示して終了するだけです。<code>run</code>の中では<code>return err</code>で抜けられるので、<code>defer</code>が確実に実行されます。<code>os.Exit</code>は<code>defer</code>を実行せずに終了するため、<code>main</code>の1か所だけで呼びます。</li>
+  <li>組み立ては、保存先、<code>Service</code>、HTTPの順です。下の層を作り、上の層に引数で渡します。</li>
+  <li>止め方は、第9章の形です。起動の失敗と終了の合図の両方を<code>select</code>で待ち、合図が来たら<code>Shutdown</code>で処理中のリクエストを待ちます。</li>
+</ol>
+<p>起動して、<code>curl</code>で順にリクエストを送ります。</p>
+{{code ch11/ledger/demo.sh|demo.sh}}
+{{term ch11/ledger_demo.term}}
+<p>④は③と同じキーなので、③と同じ応答が返っています。<code>created_at</code>まで同じです。⑥の残高を見ると、送金は1回ぶんだけ反映されています。⑤は残高が足りないので422で、残高は変わっていません。aliceの記録は、入金の+1000と送金の-300の2行で、合計が残高の700と一致しています。</p>
+
+<h2 id="ch11-next"><span class="sec">11.12</span>この先</h2>
+<p>ここまでで、約950行のGoのコード（テストを含む）で、不変条件を守るサービスができました。実際のサービスにするには、さらに次のものが要ります。面接で「このあと何を足しますか」と聞かれたときの材料にもなります。</p>
+<div class="tw"><table>
+  <tr><th>足すもの</th><th>理由</th></tr>
+  <tr><td>本物のDBと、テーブルの定義の管理</td><td>データを残す。一意制約と、残高が負にならない制約を、DBの側にも定義する</td></tr>
+  <tr><td>デッドロックと一時的な失敗のやり直し</td><td>同時に走るトランザクションがぶつかったとき、片方をやり直す</td></tr>
+  <tr><td>認証と権限</td><td>誰が、どの口座を操作できるかを決める</td></tr>
+  <tr><td>記録の一覧のページ分け</td><td>記録が増えても、一度に返す量を抑える</td></tr>
+  <tr><td>複数の通貨、為替</td><td>通貨の違う口座のあいだの送金は、為替の記録を挟んだ複数のEntryになる</td></tr>
+  <tr><td>ほかのサービスへの通知</td><td>送金の確定と通知の送信を、片方だけ成功する状態にしない。通知する内容を同じトランザクションでDBに書き、別の処理が読んで送る</td></tr>
+  <tr><td>計測と追跡</td><td>リクエストごとのIDをログに付け、処理時間と失敗の割合を数える</td></tr>
+  <tr><td>定期的な検算</td><td>Entryの合計と残高が一致するかを、動かしながら確かめ続ける</td></tr>
+</table></div>
+
+<h2 id="ch11-ex"><span class="sec">11.13</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>送金を1件取得するAPI</h3>
+  <p><code>GET /transfers/{id}</code>で、送金を1件返すAPIを足すとします。どのファイルに、何を足しますか。</p>
+  <details><summary>解答の例</summary>
+  <p>足すのは2か所です。<code>ledger.go</code>の<code>Service</code>に、<code>store.GetTransfer</code>を呼ぶメソッドを足します。<code>httpapi.go</code>に、Handlerと<code>mux.HandleFunc</code>の1行、そして<code>fail</code>に<code>ErrTransferNotFound</code>を404に対応させる<code>case</code>を足します。</p>
+  <p><code>Store</code>には、すでに<code>GetTransfer</code>があるので、保存先の実装は変えずに済みます。<code>case</code>を足し忘れると、見つからないときに500が返ります。<code>httpapi_test.go</code>に、存在しないIDで404が返るケースを足しておけば、忘れても気づけます。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>トランザクションがなかったら</h3>
+  <p><code>apply</code>の4つの操作を、<code>InTx</code>を使わずに1つずつ実行したとします。②と③のあいだでプロセスが落ちると、どうなりますか。4つの不変条件のうち、どれが破れますか。</p>
+  <details><summary>解答</summary>
+  <p>送り元の残高だけが減り、送り先は増えていない状態が残ります。破れるのは、1つ目（お金は増えも減りもしない）と3つ目（全部か、まったくなしか）です。Entryも書かれていないので、口座のEntryの合計と残高も合わなくなります。</p>
+  <p>さらに、①の送金の記録は残っているので、クライアントが同じキーでやり直すと、「処理済み」として成功が返ります。お金は消えたまま、誰も気づきません。冪等キーの記録と、実際の残高の変更が、同じトランザクションに入っていることが重要な理由です。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>デッドロックを避ける</h3>
+  <p>本物のDBで、aliceからbobへの送金と、bobからaliceへの送金が同時に走るとします。<code>apply</code>は、送り元、送り先の順に行を更新します。どうしてデッドロックになりうるのですか。どう直しますか。</p>
+  <details><summary>解答の例</summary>
+  <p>1つ目のトランザクションは、aliceの行を更新して、その行のロックを持ちます。2つ目は、bobの行を更新して、ロックを持ちます。次に、1つ目はbobの行を、2つ目はaliceの行を更新しようとして、互いに相手のロックが外れるのを待ちます。第7章のデッドロックと同じ形です。</p>
+  <p>直し方は、ロックを取る順序を全員でそろえることです。送り元と送り先のうち、IDの小さいほうの行を先に更新するようにします。どちらのトランザクションも先にaliceの行を取りにいくので、片方が待つだけで、互いに待つ形にはなりません。</p>
+  <p>順序をそろえても、ほかの原因で一時的に失敗することはあります。DBがデッドロックを検知して返すエラーを見分け、トランザクション全体を最初からやり直す仕組みも、合わせて用意します。冪等キーがあるので、やり直しても二重に実行される心配はありません。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li>金額は、最小の単位を1とする整数で持つ。小数は使わない。</li>
+  <li>お金の移動は、合計が0になる2行で記録する。残高は、検算できる。</li>
+  <li>業務の決まりを持つパッケージを中心に置き、保存先とHTTPは、そこへ依存させる。</li>
+  <li>複数の操作は、1つのトランザクションにまとめる。冪等キーの記録も、同じトランザクションに入れる。</li>
+  <li>確認と更新は、1つの文にする。重複の判定は、一意制約に任せる。</li>
+  <li>テストは、個々の結果だけでなく、不変条件を確かめる。同時に実行し、<code>-race</code>を付ける。</li>
+  <li><code>main</code>は、部品を下の層から組み立てて渡すだけにする。</li>
+</ul></div>

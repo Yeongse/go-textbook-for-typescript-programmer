@@ -1,0 +1,3 @@
+#cwd ch06/deps
+cd app && go run .
+cd app && go list -m all

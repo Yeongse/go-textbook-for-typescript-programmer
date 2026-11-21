@@ -1,0 +1,3 @@
+$ go run ./cmd/tx
+<nil> alice=700 bob=800
+insufficient balance alice=700 bob=800

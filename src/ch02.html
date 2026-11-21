@@ -1,0 +1,301 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第2章</span></div>
+  <h1>基本文法</h1>
+  <p class="lead">変数、型、制御構文、関数を、TypeScriptと並べて押さえる。見た目は似ているが、<mark>ゼロ値、文字列の中身、値の置き場所</mark>は考え方が違う。そこは定義と図と計測で確かめる。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li><code>var</code>、<code>:=</code>、<code>const</code> を使い分けられる</li>
+    <li>ゼロ値と <code>nil</code> を説明できる</li>
+    <li>文字列を byte と rune の両方の単位で扱える</li>
+    <li>複数の戻り値で、結果とエラーを返す関数を書ける</li>
+    <li>値渡しとポインタ渡しの違いを、メモリの図で説明できる</li>
+    <li>スタックとヒープの違いと、GCが走る条件を説明できる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch02-vars"><span class="sec">2.1</span>変数と定数</h2>
+<p>Goの宣言は、TypeScriptと語順が違います。TypeScriptは「名前<code>:</code> 型」、Goは「名前 型」です。コロンは書きません。</p>
+{{fig decl-anatomy|TypeScriptは「名前: 型」、Goは「名前 型」の順で書く。:= は宣言と代入をまとめた短縮形。}}
+{{cmprun ch02/vars.ts ch02/vars.go}}
+<ul>
+  <li><code>var 名前 型 = 値</code> が基本形です。型か値のどちらかは省略できます。</li>
+  <li><code>名前 := 値</code> は、宣言と代入をまとめた短縮形です。型は右辺から推論されます。<strong>関数の中でしか使えません</strong>が、実際のコードではこの形がいちばん多く出てきます。</li>
+  <li><code>=</code> は、すでにある変数への代入です。<code>:=</code>（作る）と <code>=</code>（入れる）の区別は、2.10節の落とし穴につながります。</li>
+  <li><code>var total int</code> のように値を書かなかった変数には、ゼロ値が入ります（2.3節）。</li>
+</ul>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>Goの <code>const</code> は、コンパイル時に値が決まる定数（数値、文字列、真偽値）にしか使えません。TypeScriptの <code>const user = {...}</code> のような「再代入できない変数」は、Goにはありません。変数はすべて <code>let</code> にあたると考えてください。</p>
+</aside>
+
+<h2 id="ch02-num"><span class="sec">2.2</span>数値の型</h2>
+<p>TypeScriptの数値は <code>number</code> の1種類で、中身は64ビットの浮動小数点数です。Goは、整数と小数を型で分け、さらに大きさごとに型があります。</p>
+{{fig num-types|TypeScriptの数値は number の1種類。Goは大きさごとに型が分かれ、ふだんは int と float64 を使う。}}
+<p>ふだんは、整数に <code>int</code>、小数に <code>float64</code> を使えば足ります。大きさを指定した型（<code>int64</code> など）は、DBの列やプロトコルと大きさをそろえたい場面で使います。</p>
+{{cmprun ch02/numbers.ts ch02/numbers.go}}
+<p>出力を上から順に見ます。</p>
+<ul>
+  <li><strong>整数どうしの割り算は整数になります</strong>。<code>7 / 2</code> は <code>3</code> です。TypeScriptの <code>Math.trunc</code> は要りません。逆に、小数の結果がほしいときは <code>float64(a)</code> と明示的に変換します。</li>
+  <li><strong>整数は上限を超えるとエラーにならずに折り返します</strong>。<code>int8</code> の <code>127</code> に1を足すと <code>-128</code> になります。</li>
+  <li><code>int</code> は64ビットなので、<code>9223372036854775807</code> まで正確に扱えます。<code>number</code> で安全に扱える整数は <code>9007199254740991</code> までで、それを超えると右の例のように精度が落ちます。</li>
+  <li><code>0.1 + 0.2</code> の結果は同じです。<code>float64</code> と <code>number</code> は同じ形式（IEEE 754）だからです。</li>
+</ul>
+<p>もう1つ、Goには<strong>暗黙の型変換がありません</strong>。<code>int</code> と <code>float64</code> を混ぜて計算すると、コンパイルエラーになります。</p>
+{{run ch02/mixed_err.go}}
+<p><code>float64(i) + f</code> のように、どちらにそろえるかを自分で書きます。<code>int</code> と <code>int64</code> の間でも同じです。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>金額を <code>float64</code> で持つと、<code>0.1 + 0.2</code> のような誤差が残高に混ざります。金額は「最小単位の整数」（円なら1円、ドルなら1セント）を <code>int64</code> で持つのが定石です。第11章の台帳サービスでもそうします。</p>
+</aside>
+
+<h2 id="ch02-zero"><span class="sec">2.3</span>ゼロ値</h2>
+<p>Goでは、変数を宣言しただけで、型ごとに決まった値が入ります。「値がまだない」状態の変数は存在しません。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>ゼロ値</dfn>は、まだ値を代入していない変数が持つ値。数値は<code>0</code>、文字列は<code>""</code>、真偽値は<code>false</code>。ポインタ、関数、slice、map、channel、interfaceは<code>nil</code>。配列とstructは、要素やフィールドの1つ1つがゼロ値になり、全体が<code>nil</code>になることはない。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+{{fig zero-values|Goの変数は宣言しただけで型ごとのゼロ値が入る。undefined にあたる状態はない。}}
+{{run ch02/zero.go}}
+<p><code>%q</code> は文字列を引用符付きで、<code>%+v</code> は struct をフィールド名付きで表示する書式です。空文字列やゼロ値を目で確認したいときに使います。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptには <code>undefined</code> と <code>null</code> の2つの「ない」があります。Goにあるのは <code>nil</code> だけで、しかも <code>nil</code> になれる型は限られます。ポインタ、slice、map、channel、関数、interface の6種類です。</p>
+<p><code>int</code>、<code>string</code>、<code>struct</code> は <code>nil</code> になりません。<code>string | null</code> のような「ないかもしれない値」は、Goではポインタ（<code>*string</code>）か、「値と、あるかどうか」の2つを返す形で表します。後者は第3章の map で出てきます。</p>
+</aside>
+<p>標準ライブラリの多くの型は、宣言しただけで、初期化せずに使えるように作られています。自分で型を作るときも、ゼロ値のままで意味が通るようにすると、使う側が楽になります。</p>
+
+<h2 id="ch02-str"><span class="sec">2.4</span>文字列・byte・rune</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>文字列</dfn>は、バイトの並び。長さはバイトの数で、<code>len</code>で得られる。一度作った文字列の中身は変更できない。</p>
+<p><dfn>byte</dfn>は<code>uint8</code>の別名で、1バイトを表す。<dfn>rune</dfn>は<code>int32</code>の別名で、Unicodeのコードポイント1つを表す。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<p>変更できない点は、TypeScriptの文字列と同じです。違うのは中身です。Goのソースコードに書いた文字列は<strong>UTF-8のバイト列</strong>になり、<code>len</code>はバイト数を返します。</p>
+{{fig string-bytes|Goの文字列はUTF-8のバイト列。「Go言語」は8バイトで、漢字は1文字が3バイト。}}
+{{cmprun ch02/strings.ts ch02/strings.go}}
+<ul>
+  <li><code>len(s)</code> は <code>8</code>、<code>s.length</code> は <code>4</code> です。Goはバイト数、TypeScriptはUTF-16のコード単位の数を数えています。</li>
+  <li><code>s[2]</code> は、Goでは <code>232</code>（16進で <code>e8</code>）です。「言」の1バイト目だけが取れています。型は <code>byte</code> です。</li>
+  <li><code>for i, r := range s</code> は、文字列を<strong>1文字ずつ</strong>取り出します。<code>r</code> の型は <code>rune</code>（Unicodeのコードポイント）で、<code>i</code> はその文字が始まるバイト位置です。位置が 0・1・2・5 と飛んでいるのは、「言」が3バイトあるからです。</li>
+  <li>「3文字目」がほしいときは、<code>[]rune(s)</code> で rune の列に変換してから添字を使います。</li>
+</ul>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>日本語を含む文字列を <code>s[:3]</code> のようにバイト位置で切ると、文字の途中で切れて壊れることがあります。文字数で数えたり切ったりする処理は、rune に変換してから行ってください。アルゴリズム問題で「文字列を逆順にする」ときも同じです（練習問題Q2）。</p>
+</aside>
+
+<h3>文字列の組み立てと操作</h3>
+<p>Goにはテンプレートリテラル（<code>`${name}`</code>）がありません。値を埋め込むときは <code>fmt.Sprintf</code> を使います。文字列の操作は、メソッドではなく <code>strings</code> パッケージの関数です。</p>
+{{cmprun ch02/format.ts ch02/format.go}}
+<p>Goのバッククォートは、TypeScriptとは別物です。<code>\n</code> などのエスケープを解釈せず、改行もそのまま含む「生の文字列」を作ります。SQLや正規表現を書くときに便利です。</p>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+<p>文字列は変更できないので、<code>s += "x"</code>は「<code>s</code>と<code>"x"</code>をつないだ新しい文字列を作り、<code>s</code>に入れ直す」動きになります。ループの中で繰り返すと、毎回それまでの全体をコピーします。<code>strings.Builder</code>は、内部のバイト列に書き足していき、最後に1回だけ文字列にします。1万文字をつなぐ処理で比べます。</p>
+{{code ch02/strbench/join.go|join.go}}
+{{term ch02/strbench.term}}
+<p>読むのは右の3列です。<code>ns/op</code>は1回あたりの所要時間（ナノ秒）、<code>B/op</code>は確保したメモリ、<code>allocs/op</code>は確保の回数です。<code>+=</code>は約1万回の確保と約50MBのコピーが起き、<code>Builder</code>の数百倍の時間がかかっています。数字は環境で変わりますが、桁の差は変わりません。</p>
+</aside>
+<p>よく使う書式は次のとおりです。</p>
+<div class="tw"><table>
+  <tr><th>書式</th><th>意味</th><th>例</th></tr>
+  <tr><td><code>%v</code></td><td>どの型でも、標準の形で表示する</td><td><code>15</code>、<code>[1 2 3]</code>、<code>{alice 30}</code></td></tr>
+  <tr><td><code>%+v</code></td><td>struct をフィールド名付きで表示する</td><td><code>{Name:alice Age:30}</code></td></tr>
+  <tr><td><code>%d</code> / <code>%5d</code></td><td>整数 / 幅5で右寄せ（左を空白で埋める）</td><td><code>15</code></td></tr>
+  <tr><td><code>%.2f</code></td><td>小数点以下2桁</td><td><code>3.14</code></td></tr>
+  <tr><td><code>%s</code> / <code>%q</code></td><td>文字列 / 引用符付き</td><td><code>gopher</code> / <code>"gopher"</code></td></tr>
+  <tr><td><code>%T</code></td><td>値の型</td><td><code>int</code></td></tr>
+  <tr><td><code>%x</code></td><td>16進数</td><td><code>e8</code></td></tr>
+</table></div>
+
+<h2 id="ch02-ctrl"><span class="sec">2.5</span>制御構文</h2>
+<p>Goの制御構文は少なく、ループは <code>for</code> だけです。条件を囲むかっこは書かず、波かっこは省略できません。</p>
+{{run ch02/control.go}}
+<div class="tw"><table>
+  <tr><th>TypeScript</th><th>Go</th><th>補足</th></tr>
+  <tr><td><code>for (let i = 0; i &lt; n; i++)</code></td><td><code>for i := 0; i &lt; n; i++</code></td><td>かっこなし</td></tr>
+  <tr><td><code>while (cond)</code></td><td><code>for cond</code></td><td><code>while</code> はない</td></tr>
+  <tr><td><code>while (true)</code></td><td><code>for</code></td><td>条件を書かなければ無限ループ</td></tr>
+  <tr><td><code>for (const x of xs)</code></td><td><code>for i, x := range xs</code></td><td>添字と値の両方が取れる（第3章）</td></tr>
+  <tr><td><code>cond ? a : b</code></td><td>なし</td><td><code>if</code> 文で書く</td></tr>
+  <tr><td><code>switch</code> ＋ <code>break</code></td><td><code>switch</code></td><td><code>break</code> は不要。次の case に落ちない</td></tr>
+</table></div>
+<p>Goらしい書き方が2つあります。</p>
+<ul>
+  <li><code>if</code>は、条件の前に短い文を書けます。<code>if v := n % 10; v &gt; 5</code>の<code>v</code>は、その<code>if</code>-<code>else</code>の中だけで有効です。変数の有効範囲を狭く保てるので、エラー処理でよく使います。</li>
+  <li><code>switch</code>は、条件を省くと、上から順に<code>case</code>の式を評価します。長い<code>if</code>-<code>else if</code>の連なりを読みやすくできます。</li>
+</ul>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>Goにはtruthyとfalsyがありません。条件に書けるのは <code>bool</code> だけです。TypeScriptの癖で <code>if (n)</code> や <code>if (!s)</code> と書くと、コンパイルエラーになります。</p>
+{{run ch02/truthy_err.go}}
+<p><code>if n != 0</code>、<code>if s == ""</code>、<code>if len(xs) &gt; 0</code>、<code>if p != nil</code> のように、何と比べるかを毎回書きます。</p>
+</aside>
+
+<h2 id="ch02-func"><span class="sec">2.6</span>関数</h2>
+<p>Goの関数は、<strong>複数の値を返せます</strong>。これを使って「結果」と「エラー」を並べて返すのが、Goのエラー処理の基本形です。</p>
+{{cmprun ch02/funcs.ts ch02/funcs.go}}
+<ul>
+  <li>引数は「名前 型」の順です。<code>a, b int</code> のように、同じ型が続くときはまとめて書けます。</li>
+  <li>戻り値の型は、引数のかっこのあとに書きます。複数あるときはかっこで囲みます。</li>
+  <li>失敗する可能性がある関数は、最後の戻り値を <code>error</code> 型にします。成功なら <code>nil</code> を返します。</li>
+  <li>呼ぶ側は、戻り値を受け取った直後に <code>if err != nil</code> で確認します。</li>
+  <li>使わない戻り値は <code>_</code> で捨てます。</li>
+</ul>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptでは、失敗を <code>throw</code> で投げ、離れた場所の <code>catch</code> で受けます。関数の型を見ても、何が投げられるかはわかりません。Goでは、失敗する関数は戻り値の型に <code>error</code> が現れるので、呼ぶ側は処理を忘れにくくなります。そのかわり <code>if err != nil</code> が何度も出てきます。エラーの包み方や見分け方は第5章で扱います。</p>
+</aside>
+<p>可変長引数、関数を値として扱うこと、クロージャは、TypeScriptとほぼ同じ感覚で使えます。</p>
+{{run ch02/funcs2.go}}
+<p>TypeScriptにあってGoにないものもあります。デフォルト引数、省略可能な引数、オーバーロード、アロー関数です。無名関数は <code>func(n int) int { ... }</code> と、省略せずに書きます。</p>
+
+<h2 id="ch02-defer"><span class="sec">2.7</span>deferで後片付けを予約する</h2>
+<p><code>defer</code> を付けた関数呼び出しは、その場では実行されず、<strong>いまの関数を抜けるとき</strong>に実行されます。</p>
+{{run ch02/defer.go}}
+<p>複数の <code>defer</code> は、書いた順とは逆に実行されます。あとから積んだものが先に出る、スタックの動きです。</p>
+{{fig defer-stack|defer は積み重なり、関数を抜けるときに上から順に実行される。}}
+<p>逆順になっているのは、後片付けは準備と逆の順に行うのが自然だからです。次の例では、一時ファイルを閉じてから消しています。</p>
+{{run ch02/defer_file.go}}
+<p>ファイルを開いた直後に <code>defer f.Close()</code> を書いておけば、途中のどの <code>return</code> で抜けても必ず閉じられます。TypeScriptの <code>try</code>-<code>finally</code> にあたる役割です。ファイル、DBの接続、ロックの解放など、「取ったら必ず返す」ものに使います。</p>
+
+<h2 id="ch02-ptr"><span class="sec">2.8</span>値渡しとポインタ</h2>
+<p>Goでは、関数に渡した引数は<strong>必ずコピーされます</strong>。関数の中で引数を書き換えても、呼び出し元の変数は変わりません。呼び出し元を書き換えたいときは、変数のアドレスを渡します。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>ポインタ</dfn>は、ある変数がメモリのどこにあるか（アドレス）を表す値。型<code>*T</code>は、<code>T</code>型の変数を指すポインタの型。何も指していないポインタの値は<code>nil</code>。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+{{fig pass-by-value|値渡しではコピーが増えるだけ。ポインタを渡すと、関数が呼び出し元の変数を書き換えられる。}}
+{{cmprun ch02/pointer.ts ch02/pointer.go}}
+<p>記号は3つです。</p>
+<div class="tw"><table>
+  <tr><th>書き方</th><th>読み方</th><th>意味</th></tr>
+  <tr><td><code>*int</code></td><td>int へのポインタ</td><td>型の名前。「int が置いてある場所」を入れる変数の型</td></tr>
+  <tr><td><code>&amp;x</code></td><td>x のアドレス</td><td>変数 <code>x</code> が置いてある場所を取り出す</td></tr>
+  <tr><td><code>*p</code></td><td>p の指す先</td><td>ポインタ <code>p</code> が指している変数そのもの。読み書きできる</td></tr>
+</table></div>
+<p>ポインタを渡すときも、コピーは起きています。コピーされるのがアドレスなので、コピー先からも同じ変数にたどり着ける、というだけです。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptでは、数値や文字列はコピーされ、オブジェクトや配列は共有されます。どちらになるかは<strong>値の種類で決まり</strong>、書く側は選べません。Goでは、struct も配列もコピーされるのが既定で、共有したいときに<strong>書く側が <code>&amp;</code> で選びます</strong>。「この関数は引数を書き換えるか」が、型（<code>*T</code> かどうか）を見ればわかります。</p>
+</aside>
+<p>ポインタを使う場面は、主に3つです。</p>
+<ol>
+  <li>関数に、呼び出し元の値を書き換えさせたいとき。</li>
+  <li>大きな struct を渡すたびにコピーするのを避けたいとき。</li>
+  <li>「値がない」状態を <code>nil</code> で表したいとき。</li>
+</ol>
+<p><code>nil</code> のポインタの先を読み書きすると、プログラムは panic で止まります。TypeScriptの <code>Cannot read properties of undefined</code> にあたるエラーです。</p>
+{{run ch02/nilptr_panic.go}}
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>C言語のポインタと違い、Goのポインタは足し算で隣のメモリへ進むことができません。また、メモリの解放はGCが行うので、自分で解放する必要もありません。関数の中で作った変数のアドレスを返しても安全です。コンパイラが「この変数は関数を抜けたあとも使われる」と判断して、長生きする領域に置くからです。この判断を、次の節で実際に確かめます。</p>
+</aside>
+
+<h2 id="ch02-mem"><span class="sec">2.9</span>変数はどこに置かれるか</h2>
+<p>ポインタを使うと、関数を抜けたあとも同じ変数を使い続けられます。その変数は、メモリのどこにあるのでしょうか。ランタイムは、値を置く場所を2種類持っています。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>スタック</dfn>は、関数の呼び出しごとに使われる作業領域。関数が戻ると、その呼び出しの分がまとめて不要になる。goroutineごとに1つある。</p>
+<p><dfn>ヒープ</dfn>は、関数の呼び出しをまたいで生きる値を置く領域。不要になった値は、GCが見つけて回収する。</p>
+<p class="src">出典：<a href="https://go.dev/doc/gc-guide">A Guide to the Go Garbage Collector</a></p>
+</aside>
+{{fig stack-heap|関数の中だけで使う変数はスタックに置かれ、関数を抜けたあとも使われる変数はヒープに置かれる。}}
+<p>スタックに置いた値は、関数が戻るだけで片付きます。GCは関わりません。ヒープに置いた値は、確保に手間がかかり、あとでGCが探して回収します。<mark>ヒープに置く値が少ないほど、プログラムは速く軽くなります</mark>。</p>
+
+<h3>置き場所はコンパイラが決める</h3>
+<p>どちらに置くかを、書く側が直接指定することはできません。コンパイラが、変数が関数の外から使われる可能性を調べて決めます。この調査をエスケープ解析と呼びます。</p>
+{{code ch02/escape/main.go|main.go}}
+<p>コンパイラに判断の結果を表示させます。<code>-gcflags='-m'</code>がそのための指定です。<code>-l</code>は、関数の展開を止めて表示を読みやすくしています。</p>
+{{term ch02/escape.term}}
+<p>19行目の<code>c</code>、つまり<code>newCounter</code>の<code>c</code>だけが<code>moved to heap</code>（ヒープへ移した）と報告されています。アドレスを関数の外へ返しているからです。<code>sumLocal</code>の<code>c</code>は、<code>&amp;c</code>でアドレスを取っていますが、何も報告されていません。関数の外へ出ないと確かめられたので、スタックに置かれました。</p>
+<p>残りの行は、<code>fmt.Println</code>に渡した値についての報告です。<code>fmt.Println</code>はどんな型の値でも受け取れるように作られていて、渡した値はヒープに置かれます。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>JavaScriptでは、オブジェクトの置き場所はエンジンに任されていて、書く側からは見えません。Goでは、コンパイラの判断を上のように確認でき、書き方で結果を変えられます。「<code>&amp;</code>を使ったらヒープ」という対応はありません。決め手は、関数を抜けたあとも使われるかどうかです。</p>
+</aside>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+<p>同じstructを、値で返す関数とポインタで返す関数で比べます。<code>//go:noinline</code>は、計測のためにコンパイラの最適化（関数の展開）を止める指定です。</p>
+{{code ch02/allocbench/point.go|point.go}}
+{{term ch02/allocbench.term}}
+<p>値で返すほうは、確保が0回です。ポインタで返すほうは、呼ぶたびに24バイトを1回確保し、時間も10倍以上かかっています。24バイトは、<code>int</code>3つ分の<code>Point</code>の大きさです。</p>
+<p>小さなstructは、値で返し、値で渡すのが基本です。ポインタにするのは、呼び出し先で書き換えたいとき、structが大きいとき、同じ実体を複数の場所から共有したいときです。</p>
+</aside>
+
+<h3>GCがしていること</h3>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>GC（ガベージコレクタ）</dfn>は、プログラムがもう使わないヒープの値を見つけ、そのメモリを再利用できるようにする仕組み。GoのGCは、使われている値に印を付け（マーク）、印のない値を回収する（スイープ）。</p>
+<p class="src">出典：<a href="https://go.dev/doc/gc-guide">A Guide to the Go Garbage Collector</a></p>
+</aside>
+{{fig gc-mark|GCは、スタックやグローバル変数からポインタをたどれる値に印を付け、印のない値を回収する。}}
+<p>「使われている」かどうかは、たどれるかどうかで決まります。GCは、スタック上の変数とグローバル変数を出発点（ルート）にして、ポインタを順にたどります。たどり着けた値は残し、たどり着けなかった値は回収します。図のEとFのように互いにつながっていても、ルートからたどれなければ回収されます。</p>
+<p>GoのGCには、設計上の特徴が3つあります。</p>
+<div class="tw"><table>
+  <tr><th>特徴</th><th>意味</th><th>書く側への影響</th></tr>
+  <tr><td>プログラムと並行に動く</td><td>印を付ける作業の大半を、プログラムを止めずに進める。全体が止まるのは、段階の切り替えの短い時間だけ</td><td>長く止まることはないが、GCが動いているあいだはCPUを分け合う</td></tr>
+  <tr><td>値を動かさない</td><td>一度ヒープに置いた値の場所を、あとから移さない</td><td>ポインタが指すアドレスは、値が生きているあいだ変わらない</td></tr>
+  <tr><td>確保の量で始まる</td><td>前回のGCのあとに新しく確保した量が目安に届くと、次のGCが始まる</td><td>確保の多いコードほど、GCの回数が増える</td></tr>
+</table></div>
+<aside class="note"><span class="nt">メモ</span><p>Go 1.26から、印を付ける処理の実装が新しいもの（Green Tea GC）に替わりました。小さな値を大量に扱うプログラムで、GCの負荷が下がるとされています。この教材の検証環境はGo 1.24ですが、「たどって印を付け、残りを回収する」という考え方は同じです。</p></aside>
+
+<h3>GCが走るタイミング</h3>
+{{fig gc-pacing|ヒープは確保のたびに増え、目安に届くとGCが走って生き残った量まで減る。これを繰り返す。}}
+<p>GCが終わった時点で生き残っている値の合計を、ライブヒープと呼びます。次のGCは、ヒープがライブヒープのおよそ2倍になる前に終わるように始まります。この倍率を決めているのが<code>GOGC</code>という設定です。既定値は100で、「ライブヒープの100%分まで、新しく確保してよい」という意味です。</p>
+<p>確かめます。1KBのバイト列を100万回作り、作るそばから捨てるプログラムです。</p>
+{{code ch02/gcdemo/main.go|main.go}}
+{{term ch02/gcdemo.term}}
+<p>合計で約1GBを確保していますが、ヒープは数MBのままです。捨てた分をGCが回収し続けているからです。そのために、GCが数百回走っています。</p>
+<p>2回目と3回目は、コードを変えずに<code>GOGC</code>だけを変えています。400にするとGCの回数は数分の1に減り、かわりにヒープが大きくなります。25にすると回数は数倍に増えます。GCの回数とメモリの量は、引き換えの関係にあります。</p>
+<aside class="note perf"><span class="nt">書き方で変わる</span>
+<p><code>GOGC</code>を調整する前に、確保そのものを減らせないかを考えます。この章の範囲では、次の3つが効きます。</p>
+<ol>
+  <li>小さなstructは値で返す。ポインタで返すと、ヒープへの確保が増える。</li>
+  <li>ループの中で文字列を<code>+=</code>でつながない。<code>strings.Builder</code>を使う。</li>
+  <li><code>fmt.Println</code>のように何でも受け取る関数は、渡した値をヒープに置く。大量に呼ぶ場所では意識する。</li>
+</ol>
+<p>ただし、読みやすさを犠牲にしてまで行うものではありません。まず素直に書き、計測して、遅い場所だけを直します。計測の方法は第10章で扱います。</p>
+</aside>
+
+<h2 id="ch02-scope"><span class="sec">2.10</span>スコープと:=</h2>
+<p>変数は、宣言した波かっこの中だけで有効です。ここまではTypeScriptの <code>let</code> と同じです。注意が要るのは、内側のブロックで <code>:=</code> を使ったときです。</p>
+{{fig scope-shadow|ブロックの中で := を使うと、同じ名前の別の変数ができて外側の変数を隠す。}}
+{{run ch02/shadow.go}}
+<p><code>:=</code> は「新しく作る」、<code>=</code> は「すでにあるものに入れる」です。1文字の違いで意味が変わります。実際のコードでは、次の形でよくバグになります。</p>
+{{run ch02/shadow2.go}}
+<p><code>name, err := find(1)</code> は、<code>err</code> だけでなく <code>name</code> も新しく作ります。外側の <code>name</code> は空のままです。外側の変数に入れたいなら、<code>err</code> を先に <code>var err error</code> で宣言しておき、<code>name, err = find(1)</code> と <code>=</code> で書きます。</p>
+<h3>ループ変数とクロージャ</h3>
+<p>ループの中で関数を作り、ループ変数を参照する例です。</p>
+{{run ch02/loopvar.go}}
+<p>Go 1.22以降では、ループ変数は<strong>反復のたびに新しく作られます</strong>。TypeScriptの <code>for (let i ...)</code> と同じ動きです。</p>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+<p>正確には、この挙動を決めているのはコンパイラのバージョンではなく、<code>go.mod</code>の<code>go</code>行です。同じコードを、同じGo 1.24のコンパイラで、<code>go</code>行だけを変えて実行します。</p>
+<div class="cmp"><div>{{term ch02/loop121.term}}</div><div>{{term ch02/loop122.term}}</div></div>
+<p><code>go 1.21</code>と宣言したモジュールでは、ループ全体で変数が1つだけという古い挙動のままです。第1章で「<code>go</code>行は言語の挙動を決める」と述べたのは、このことです。古いプロジェクトのコードを読むときは、<code>go.mod</code>を先に確認します。古い記事にある「ループの中で<code>i := i</code>と書いてコピーする」という対策は、<code>go 1.22</code>以降のモジュールでは要りません。</p>
+</aside>
+
+<h2 id="ch02-ex"><span class="sec">2.11</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>FizzBuzz</h3>
+  <p>1から15までの数について、3の倍数なら <code>Fizz</code>、5の倍数なら <code>Buzz</code>、両方の倍数なら <code>FizzBuzz</code>、それ以外は数そのものを表示してください。条件なしの <code>switch</code> を使ってみてください。</p>
+  <details><summary>解答</summary>
+  {{run ch02/ex_fizzbuzz.go}}
+  <p><code>fmt.Sprint(n)</code> は、数を文字列に変換しています。<code>string(n)</code> は「その番号の文字」になってしまうので、数の変換には使いません。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>文字列を逆順にする</h3>
+  <p>文字列を逆順にして返す関数 <code>reverse</code> を書いてください。<code>"Go言語"</code> を渡すと <code>"語言oG"</code> が返るようにします。</p>
+  <details><summary>解答</summary>
+  {{run ch02/ex_reverse.go}}
+  <p>バイトのまま逆にすると、漢字の3バイトの順序が入れ替わって壊れます。<code>[]rune</code> に変換してから入れ替えます。<code>rs[i], rs[j] = rs[j], rs[i]</code> は、一時変数なしで2つの値を入れ替える書き方です。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>2つの変数を入れ替える</h3>
+  <p>2つの <code>int</code> 変数の値を入れ替える関数 <code>swap</code> を書いてください。呼び出したあと、呼び出し元の変数が入れ替わっている必要があります。</p>
+  <details><summary>解答</summary>
+  {{run ch02/ex_swap.go}}
+  <p>引数を <code>int</code> で受けると、入れ替わるのは関数の中のコピーだけです。呼び出し元を変えるには、ポインタで受けます。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li>宣言は「名前 型」の順。関数の中では <code>:=</code> を使う。</li>
+  <li>数値は型が分かれていて、暗黙の変換はない。整数どうしの割り算は整数になる。</li>
+  <li>変数には必ずゼロ値が入る。<code>nil</code> になれるのは、ポインタ・slice・map・channel・関数・interface だけ。</li>
+  <li>文字列はUTF-8のバイト列。<code>len</code> はバイト数。文字単位で扱うときは <code>range</code> か <code>[]rune</code>。</li>
+  <li>条件に書けるのは <code>bool</code> だけ。ループは <code>for</code> だけ。</li>
+  <li>失敗する関数は、最後の戻り値で <code>error</code> を返す。</li>
+  <li><code>defer</code> は関数を抜けるときに、積んだ順と逆に実行される。</li>
+  <li>引数は必ずコピーされる。呼び出し元を書き換えるときはポインタを渡す。</li>
+  <li>関数の中だけで使う値はスタック、外でも使われる値はヒープに置かれる。置き場所はコンパイラが決める。</li>
+  <li>GCは、ルートからたどれない値を回収する。確保が多いほど、GCの回数が増える。</li>
+  <li><code>:=</code> は新しい変数を作る。内側のブロックで使うと、外側の変数を隠す。</li>
+</ul></div>

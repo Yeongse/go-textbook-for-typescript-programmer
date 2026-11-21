@@ -1,0 +1,9 @@
+$ go build -o app .
+$ ./app
+GCの回数: 44回、使ったメモリ: 109MB
+$ GOGC=200 ./app
+GCの回数: 22回、使ったメモリ: 164MB
+$ GOGC=off GOMEMLIMIT=400MiB ./app
+GCの回数: 5回、使ったメモリ: 381MB
+$ GOMEMLIMIT=80MiB ./app
+GCの回数: 92回、使ったメモリ: 76MB

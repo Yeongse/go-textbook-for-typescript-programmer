@@ -1,0 +1,4 @@
+#cwd ch02/gcdemo
+go run .
+GOGC=400 go run .
+GOGC=25 go run .

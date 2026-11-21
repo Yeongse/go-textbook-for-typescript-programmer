@@ -1,0 +1,216 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第6章</span></div>
+  <h1>パッケージとジェネリクス</h1>
+  <p class="lead">コードが増えたら、パッケージで分け、ジェネリクスで重複を減らす。前半は<mark>依存の向きを一方向に保つ</mark>ためのパッケージの決まり、後半は型を保ったまま処理を使い回すジェネリクスを扱う。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li><code>internal</code>と<code>cmd</code>を使ってパッケージを配置できる</li>
+    <li>循環importを解消できる</li>
+    <li>依存モジュールのバージョンがどう選ばれるかを説明できる</li>
+    <li>型パラメータと型制約を使った関数と型を書ける</li>
+    <li>ジェネリクスとinterfaceを使い分けられる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch06-layout"><span class="sec">6.1</span>パッケージの置き方</h2>
+<p>第1章で、パッケージは「同じフォルダで一緒にコンパイルされるファイルの集まり」と定義しました。ここでは、複数のパッケージをどう配置するかを見ます。小さな注文システムを例にします。</p>
+{{term ch06/shop.term}}
+{{code ch06/shop/order/order.go|order/order.go}}
+{{code ch06/shop/order/internal/tax/tax.go|order/internal/tax/tax.go}}
+{{code ch06/shop/cmd/api/main.go|cmd/api/main.go}}
+<p>フォルダの名前のうち、2つには決まった役割があります。</p>
+<div class="tw"><table>
+  <tr><th>フォルダ</th><th>役割</th><th>決まりの強さ</th></tr>
+  <tr><td><code>cmd/名前/</code></td><td>実行ファイルの入口になる<code>main</code>パッケージを置く。1つのモジュールから複数の実行ファイルを作るときに分ける</td><td>慣習。コンパイラは関知しない</td></tr>
+  <tr><td><code>internal/</code></td><td>外から使わせたくないパッケージを置く</td><td>コンパイラが強制する</td></tr>
+</table></div>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>internalパッケージ</dfn>は、パスに<code>internal</code>という要素を含むパッケージ。<code>internal</code>の親フォルダと、その配下にあるコードからしかimportできない。</p>
+</aside>
+{{fig layout-internal|internalの下のパッケージは、internalの親フォルダの配下からしかimportできない。}}
+<p><code>order/internal/tax</code>は、<code>order</code>とその配下からしか使えません。<code>billing</code>から使おうとすると、コンパイルエラーになります。</p>
+{{code ch06/shopbad/billing/billing.go|billing/billing.go}}
+{{term ch06/shopbad.term}}
+<p>第1章で見た大文字と小文字の区別は、パッケージの外に見せるかどうかを名前ごとに決めます。<code>internal</code>は、<mark>パッケージをまるごと、決まった範囲の外から隠します</mark>。モジュールを公開するとき、利用者に使わせたくない部分を<code>internal</code>に置いておけば、あとから自由に変えられます。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptでは、ファイルからexportしたものは、プロジェクトのどこからでもimportできます。「このフォルダの外からは使わない」という約束は、<code>index.ts</code>での再exportやlintの規則で守ります。Goでは、フォルダ名を<code>internal</code>にするだけで、コンパイラが守ります。</p>
+</aside>
+
+<h3>パッケージの名前</h3>
+<p>パッケージ名は、使う側のコードに必ず現れます。<code>order.Order</code>、<code>http.Client</code>のように、パッケージ名と中の名前を続けて読んだときに意味が通るように付けます。</p>
+<ol>
+  <li>短い小文字の単語1つにする。<code>order</code>、<code>billing</code>、<code>tax</code>。</li>
+  <li>中の名前でパッケージ名を繰り返さない。<code>order.OrderService</code>ではなく<code>order.Service</code>。</li>
+  <li><code>util</code>、<code>common</code>、<code>helper</code>のような、中身のわからない名前を避ける。何をするパッケージかで名前を付ける。</li>
+</ol>
+
+<h2 id="ch06-cycle"><span class="sec">6.2</span>循環importと初期化の順序</h2>
+<p>パッケージAがBをimportし、BがAをimportする形は、Goでは作れません。</p>
+{{term ch06/cycle.term}}
+{{fig import-cycle|パッケージが互いにimportし合う形は作れない。共通部分を別のパッケージに切り出すと、依存が一方向になる。}}
+<p>解消の方法は、主に2つです。</p>
+<ol>
+  <li>両方が使っている型や関数を、3つ目のパッケージに切り出す。図の右の形です。</li>
+  <li>片方が必要としているものを、使う側のinterfaceにする。第4章の「interfaceは使う側に置く」を使うと、<code>a</code>は<code>b</code>の具体的な型を知らずに済み、importが要らなくなります。</li>
+</ol>
+<p>循環を作れないという制約は、設計の助けになります。パッケージの依存が必ず一方向に流れるので、下の層のパッケージは、上の層のことを知らずに単独でテストできます。</p>
+
+<h3>初期化はimportされた側が先</h3>
+<p>依存が一方向なので、初期化の順序も決まります。</p>
+{{code ch06/initpkg/main.go|main.go}}
+{{term ch06/initpkg.term}}
+<p><code>main</code>が<code>a</code>を、<code>a</code>が<code>b</code>をimportしています。初期化は、いちばん奥の<code>b</code>から順に行われます。各パッケージの中では、第1章で見たとおり、変数の初期化、<code>init</code>関数の順です。同じパッケージが複数の場所からimportされていても、初期化は1回だけです。</p>
+<p><code>init</code>は、importされただけで動きます。この性質を使い、名前を使わないパッケージを、初期化のためだけにimportすることがあります。<code>import _ "パッケージパス"</code>と、名前の代わりに<code>_</code>を書きます。DBのドライバを登録するときの定型で、第9章で出てきます。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p><code>init</code>は、どこからも呼ばれていないように見えるのに実行されるコードです。通信やファイルの読み込みのような重い処理、失敗しうる処理を書くと、原因の追いにくい不具合になります。<code>init</code>に書くのは、表の登録のような、失敗しない軽い処理にとどめます。それ以外は、<code>main</code>から明示的に呼ぶ関数にします。</p>
+</aside>
+
+<h2 id="ch06-deps"><span class="sec">6.3</span>依存モジュール</h2>
+<p>ほかのモジュールのパッケージを使うときの流れを確かめます。この教材の検証環境はネットワークにつながっていないので、手元のフォルダに置いた<code>lib</code>モジュールを、<code>replace</code>で指して使います。</p>
+{{code ch06/deps/app/go.mod|app/go.mod}}
+{{code ch06/deps/app/main.go|app/main.go}}
+{{term ch06/deps.term}}
+<div class="tw"><table>
+  <tr><th>行</th><th>意味</th></tr>
+  <tr><td><code>require example.com/lib v1.2.0</code></td><td><code>example.com/lib</code>の、v1.2.0以上が必要</td></tr>
+  <tr><td><code>replace example.com/lib =&gt; ../lib</code></td><td>そのモジュールの中身を、指定したフォルダのもので置き換える。手元で直しながら試すときに使う。自分のモジュールの<code>go.mod</code>に書いたものだけが効く</td></tr>
+</table></div>
+<p><code>go list -m all</code>は、ビルドに使われるモジュールとバージョンの一覧を表示します。依存先がどのバージョンに決まったかを確かめるときに使います。</p>
+
+<h3>バージョンの選ばれ方</h3>
+<p>第1章で、依存のバージョンは<code>go.mod</code>から一意に決まると述べました。その決まり方を図にします。</p>
+{{fig mvs|同じモジュールが複数の経路から要求されたら、要求された中でいちばん新しいバージョンが選ばれる。要求されていない新しいバージョンは選ばれない。}}
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>最小バージョン選択</dfn>（MVS）は、ビルドに使うモジュールのバージョンを決める方法。<code>require</code>を「これ以上」という最低ラインとして扱い、すべての<code>go.mod</code>をたどって、モジュールごとに要求された中でいちばん新しいバージョンを選ぶ。</p>
+<p class="src">出典：<a href="https://go.dev/ref/mod">Go Modules Reference</a></p>
+</aside>
+<p>図では、Cにはすでにv1.5が公開されています。しかし、誰もv1.5を要求していないので、選ばれるのはv1.4です。新しいバージョンが公開されても、誰かが<code>go.mod</code>を書き換えるまで、ビルドの中身は変わりません。</p>
+<p>バージョンは<code>v大.中.小</code>の形で書きます。互換性を壊す変更をするときは、大の番号を上げます。このとき、v2以降はモジュールパスの末尾に<code>/v2</code>のような番号を付ける決まりです。パスが変わるので、v1とv2は別のモジュールとして扱われ、1つのビルドに両方を入れられます。</p>
+<div class="tw"><table>
+  <tr><th>やりたいこと</th><th>コマンド</th></tr>
+  <tr><td>依存を追加する、バージョンを上げる</td><td><code>go get パッケージパス@バージョン</code></td></tr>
+  <tr><td>使っていない依存を消し、足りない依存を足す</td><td><code>go mod tidy</code></td></tr>
+  <tr><td>使われるバージョンの一覧を見る</td><td><code>go list -m all</code></td></tr>
+  <tr><td>ある依存が、なぜ必要とされているかを調べる</td><td><code>go mod why パッケージパス</code></td></tr>
+</table></div>
+
+<h2 id="ch06-generic"><span class="sec">6.4</span>ジェネリクス</h2>
+<p>第3章で、Goのsliceには<code>map</code>や<code>filter</code>がなく、<code>for</code>で書くと述べました。同じ形のループを型ごとに書くのは手間です。型を変数のように扱って、1つの関数で済ませる仕組みがジェネリクスです。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>型パラメータ</dfn>は、関数や型の宣言で、角かっこの中に書く型の仮の名前。使うときに、具体的な型（型引数）に置き換えられる。</p>
+<p><dfn>型制約</dfn>は、型パラメータに入れてよい型の集まりを定めるinterface。その型パラメータの値に対して使える演算も、型制約で決まる。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+{{cmprun ch06/generic.ts ch06/generic.go}}
+<ol>
+  <li>型パラメータは、関数名のあとの角かっこに書きます。TypeScriptの<code>&lt;T, U&gt;</code>が、Goでは<code>[T, U any]</code>です。</li>
+  <li>型パラメータには、必ず型制約を付けます。<code>any</code>は「どの型でもよい」という制約です。</li>
+  <li>呼ぶときは、ふつう型を書きません。引数からコンパイラが推論します。最後の行のように、<code>Map[string, int](...)</code>と明示することもできます。</li>
+</ol>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>書き方はよく似ていますが、できることの範囲が違います。TypeScriptの型は、条件で型を切り替えたり、オブジェクトの型を変換したりと、型だけで計算ができます。Goのジェネリクスにあるのは、型パラメータと型制約だけです。そのかわり、Goの型制約は「この型には<code>+</code>が使える」「<code>&lt;</code>で比べられる」といった、演算の可否まで決めます。</p>
+</aside>
+
+<h2 id="ch06-constraint"><span class="sec">6.5</span>型制約</h2>
+<p><code>any</code>で受けた値には、代入や受け渡しのような、どの型にもできる操作しか使えません。足し算や比較をしたいときは、それができる型だけに絞る型制約を書きます。</p>
+{{run ch06/constraint.go}}
+{{fig type-set|型制約は、型パラメータに入れてよい型の集まりを表す。~intは、基底型がintであるすべての型を含む。}}
+<p>型制約は、第4章のinterfaceと同じ<code>interface</code>で書きます。違いは、メソッドの代わりに型を並べられることです。<code>|</code>は「または」を表します。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p>型制約の中の<code>~T</code>は、基底型が<code>T</code>であるすべての型を表す。<code>~int64</code>には、<code>int64</code>そのものと、<code>type Money int64</code>のように定義した型の両方が含まれる。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<p><code>~</code>を付けずに<code>int64</code>と書くと、<code>int64</code>そのものしか入りません。第4章で見たように、<code>Money</code>は<code>int64</code>とは別の型だからです。自分で定義した型でも使えるようにしたいなら、<code>~</code>を付けます。</p>
+<p>制約に合わない使い方は、コンパイルエラーになります。</p>
+{{run ch06/constraint_err.go}}
+<p>1つ目は、<code>any</code>で受けた値に<code>+</code>を使ったエラーです。<code>any</code>には、足し算のできない型も含まれるからです。2つ目は、<code>Number</code>に含まれない<code>string</code>を渡したエラーです。<mark>型制約は、関数の中で使える演算と、外から渡せる型の両方を決めています</mark>。</p>
+<p>よく使う型制約は、用意されています。</p>
+<div class="tw"><table>
+  <tr><th>型制約</th><th>入る型</th><th>使える演算</th></tr>
+  <tr><td><code>any</code></td><td>すべての型</td><td>代入、受け渡し</td></tr>
+  <tr><td><code>comparable</code></td><td><code>==</code>で比べられる型</td><td><code>==</code>、<code>!=</code>。mapのキーにできる</td></tr>
+  <tr><td><code>cmp.Ordered</code></td><td>整数、小数、文字列と、それらを基底型に持つ型</td><td><code>&lt;</code>、<code>&gt;</code>などの大小比較</td></tr>
+</table></div>
+
+<h2 id="ch06-gentype"><span class="sec">6.6</span>型パラメータを持つ型</h2>
+<p>型パラメータは、型の宣言にも付けられます。第4章の練習問題で作った<code>IntStack</code>は<code>int</code>専用でした。これを、どの型でも使えるようにします。</p>
+{{run ch06/gentype.go}}
+<p><code>Stack[T any]</code>と宣言し、使うときに<code>Stack[string]</code>と型を決めます。メソッドのレシーバには<code>(s *Stack[T])</code>と、型パラメータを付けて書きます。<code>Pop</code>の中の<code>var zero T</code>は、<code>T</code>のゼロ値を得る定型です。<code>T</code>が何の型かわからないので、<code>0</code>や<code>""</code>とは書けません。</p>
+<p><code>Set[T comparable]</code>は、mapに名前を付けた型です。値に<code>struct{}</code>を使っているのは、大きさが0バイトで、メモリを使わないからです。</p>
+
+<h3>メソッドに型パラメータを足す</h3>
+<p>メソッドは、レシーバの型が持つ型パラメータを使えます。では、メソッド自身に新しい型パラメータを足せるでしょうか。</p>
+{{run ch06/genmethod_err.go}}
+<p>この教材の検証環境（Go 1.24）では、コンパイルエラーになります。どのバージョンでも通る書き方は、メソッドではなく関数にすることです。</p>
+{{run ch06/genfunc.go}}
+<aside class="note"><span class="nt">メモ</span><p>Go 1.27から、メソッドが自分の型パラメータを宣言できるようになりました。<code>go.mod</code>の<code>go</code>行が1.27以降のモジュールでは、上のエラーになる書き方が通ります。ただし、interfaceのメソッドには型パラメータを付けられず、型パラメータを持つメソッドでinterfaceを実装することもできません。1.26以前でもビルドするコードでは、関数の形で書いておきます。</p></aside>
+
+<h2 id="ch06-inside"><span class="sec">6.7</span>ジェネリクスの内部</h2>
+<p>TypeScriptのジェネリクスは、型検査のためだけのものです。JavaScriptに変換すると型は消え、実行時には1つの関数しかありません。Goは、実行ファイルを作るときに、型ごとの機械語を用意します。</p>
+{{fig generics-impl|TypeScriptのジェネリクスは型を消して1つの関数になる。Goは、メモリ上の形が違う型ごとに機械語を作る。}}
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>Goのコンパイラは、型引数の「形」ごとに関数の機械語を作ります。形とは、大きさ、置き方の区切り、どこにポインタがあるかで決まる、メモリ上の姿です。<code>int</code>と<code>float64</code>は形が違うので、<code>Sum</code>の機械語は別々に作られます。その中では、整数用と小数用の足し算の命令がそのまま使われます。</p>
+<p>ポインタ型は、どれも同じ形として扱われます。<code>*User</code>と<code>*Order</code>は、1つの機械語を共有します。そのかわり、実際の型に応じた情報をまとめた表（辞書）が、隠れた引数として関数に渡されます。型によって動きが変わる部分は、この辞書を引いて決めます。</p>
+<p class="src">出典：<a href="https://go.googlesource.com/proposal/+/master/design/generics-implementation-gcshape.md">Generics implementation - GC Shape Stenciling</a></p>
+</aside>
+<p>この作りが速さにどう効くかを、3通りの合計の関数で確かめます。</p>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch06/genbench/sum.go|sum.go}}
+{{term ch06/genbench.term}}
+<ol>
+  <li>ジェネリクスの<code>Sum</code>は、<code>int</code>専用の<code>SumInts</code>と変わらない速さです。<code>int</code>用の機械語が作られているからです。2つの数字の差は、計測のたびに入れ替わる程度のゆらぎです。</li>
+  <li><code>[]any</code>を受け取る<code>SumAny</code>は、はっきり遅くなっています。要素を1つ取り出すたびに、中身の型を確かめているからです。</li>
+  <li><code>[]int</code>を<code>[]any</code>に作り直す処理は、さらに重くなります。要素を1つずつinterfaceに入れ直すので、1万個で1万回近い確保が起きています。</li>
+</ol>
+<p>型だけが違う同じ処理を書くとき、<code>any</code>で受けるより、ジェネリクスで書くほうが速く、型の誤りもコンパイル時にわかります。</p>
+</aside>
+
+<h2 id="ch06-when"><span class="sec">6.8</span>ジェネリクスとinterfaceの使い分け</h2>
+<p>ジェネリクスもinterfaceも、「複数の型を同じコードで扱う」ための仕組みです。向いている場面が違います。</p>
+<div class="tw"><table>
+  <tr><th>場面</th><th>選ぶもの</th><th>例</th></tr>
+  <tr><td>どの型の要素でも入れられる入れ物を作る</td><td>ジェネリクス</td><td><code>Stack[T]</code>、<code>Set[T]</code>、キャッシュ</td></tr>
+  <tr><td>sliceやmapに対する、型によらない処理を書く</td><td>ジェネリクス</td><td><code>Map</code>、<code>Filter</code>、<code>SortedKeys</code></td></tr>
+  <tr><td>型ごとに違う動きを、同じ呼び方で呼びたい</td><td>interface</td><td><code>Shape.Area</code>、<code>Sender.Send</code>、<code>io.Writer</code></td></tr>
+  <tr><td>引数のメソッドを呼ぶだけ</td><td>interface</td><td><code>func Save(w io.Writer)</code>で足りる。<code>[T io.Writer]</code>にする必要はない</td></tr>
+  <tr><td>いまのところ1つの型でしか使わない</td><td>どちらも使わない</td><td>具体的な型で書き、2つ目が出てきてから考える</td></tr>
+</table></div>
+<p>目安は、「同じコードを、型の名前だけ変えて何度も書いているか」です。書いているならジェネリクスの出番です。中の動きが型ごとに違うなら、interfaceです。</p>
+<p>標準ライブラリにも、ジェネリクスで書かれた関数がそろっています。自分で<code>Map</code>や<code>Contains</code>を書く前に、<code>slices</code>、<code>maps</code>、<code>cmp</code>の3つのパッケージを見てください。</p>
+{{run ch06/stdgeneric.go}}
+
+<h2 id="ch06-ex"><span class="sec">6.9</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>キーを並べて返す</h3>
+  <p>mapを受け取り、キーを小さい順に並べたsliceを返す関数<code>SortedKeys</code>を書いてください。キーが文字列でも整数でも使えるようにします。</p>
+  <details><summary>解答</summary>
+  {{run ch06/ex_keys.go}}
+  <p>並べ替えるには大小比較が要るので、キーの型制約は<code>cmp.Ordered</code>です。値の型は何でもよいので<code>any</code>です。mapのキーにできる型（<code>comparable</code>）のすべてが、大小比較できるわけではありません。structをキーにしたmapを渡すと、コンパイルエラーになります。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>グループに分ける</h3>
+  <p>sliceと、要素からキーを取り出す関数を受け取り、キーごとに要素をまとめたmapを返す関数<code>GroupBy</code>を書いてください。</p>
+  <details><summary>解答</summary>
+  {{run ch06/ex_groupby.go}}
+  <p>要素の型<code>T</code>と、キーの型<code>K</code>の2つが型パラメータです。<code>K</code>はmapのキーになるので<code>comparable</code>にします。<code>out[k] = append(out[k], x)</code>は、キーがまだなければnilのsliceに<code>append</code>することになり、そのまま動きます。第3章の「ないキーはゼロ値」と「nilのsliceにappendできる」の組み合わせです。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>循環を解く</h3>
+  <p><code>order</code>パッケージは、注文を確定するときに<code>inventory</code>パッケージの在庫を減らします。あとから、<code>inventory</code>の側で、在庫が切れたときに関係する注文を取り消したくなりました。<code>inventory</code>から<code>order</code>をimportすると、循環になります。どう解きますか。</p>
+  <details><summary>解答の例</summary>
+  <p>使う側にinterfaceを置く方法が素直です。<code>inventory</code>の中に、<code>CancelByItem(itemID string) error</code>のような、自分が必要とするメソッドだけを持つinterfaceを定義します。<code>inventory</code>はそのinterfaceを受け取って使い、<code>order</code>を知りません。<code>order</code>の型がそのメソッドを持っていれば、<code>main</code>で組み立てるときに<code>order</code>の値を<code>inventory</code>に渡せます。importの向きは、<code>order</code>から<code>inventory</code>への一方向のままです。</p>
+  <p>もう1つは、「在庫が切れた」という出来事を<code>inventory</code>が通知するだけにし、取り消しの判断は<code>order</code>の側に置く方法です。どちらが在庫切れへの対応に責任を持つべきか、という設計の問いに戻って決めます。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li><code>cmd/</code>は実行ファイルの入口を置く慣習。<code>internal/</code>は、親フォルダの配下からしかimportできないことをコンパイラが強制する。</li>
+  <li>循環importは作れない。共通部分を切り出すか、使う側のinterfaceにして解く。</li>
+  <li>初期化は、importされた側から先に行われる。<code>init</code>には失敗しない軽い処理だけを書く。</li>
+  <li>依存のバージョンは、要求された中でいちばん新しいものが選ばれる。要求されていないバージョンは選ばれない。</li>
+  <li>型パラメータは角かっこに書き、必ず型制約を付ける。型制約は、渡せる型と使える演算の両方を決める。</li>
+  <li><code>~T</code>は、基底型が<code>T</code>であるすべての型を表す。</li>
+  <li>Goは、形の違う型ごとに機械語を作る。ジェネリクスは<code>any</code>より速く、型の誤りもコンパイル時にわかる。</li>
+  <li>型だけが違う同じ処理はジェネリクス、型ごとに動きが違う処理はinterface。</li>
+</ul></div>

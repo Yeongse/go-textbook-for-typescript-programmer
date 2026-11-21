@@ -1,0 +1,6 @@
+$ go build -o app .
+$ ./app & sleep 0.5; curl -s localhost:18080/hello; kill -TERM $!; wait
+listening on :18080
+hello
+shutting down
+bye

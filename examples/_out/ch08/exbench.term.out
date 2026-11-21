@@ -1,0 +1,9 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/exbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkFormatSlow-2   	    5980	    167897 ns/op	   81119 B/op	    3752 allocs/op
+BenchmarkFormatFast-2   	   28900	     43913 ns/op	   32384 B/op	    1001 allocs/op
+PASS
+ok  	example.com/exbench	2.721s

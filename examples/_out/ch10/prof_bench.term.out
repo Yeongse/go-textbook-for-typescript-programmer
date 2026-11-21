@@ -1,0 +1,9 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/prof
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkCountValidSlow-2   	     231	   5863359 ns/op	 5761279 B/op	   65004 allocs/op
+BenchmarkCountValidFast-2   	    4410	    311629 ns/op	       8 B/op	       0 allocs/op
+PASS
+ok  	example.com/prof	3.302s

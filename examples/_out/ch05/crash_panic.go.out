@@ -1,0 +1,5 @@
+開始
+risky の defer
+main の defer
+panic: 想定外の状態
+（以下、スタックトレースが続く）

@@ -1,0 +1,1 @@
+./genmethod_err.go:10:20: syntax error: method must have no type parameters

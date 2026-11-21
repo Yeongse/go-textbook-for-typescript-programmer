@@ -1,0 +1,4 @@
+worker: 仕事 1
+worker: 仕事 2
+worker: 止まる: context canceled
+main: 終わり

@@ -1,0 +1,9 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/visitbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkMap-2     	       8	 139345980 ns/op	75490760 B/op	    8195 allocs/op
+BenchmarkSlice-2   	    3279	    341356 ns/op	 1007617 B/op	       1 allocs/op
+PASS
+ok  	example.com/visitbench	3.386s

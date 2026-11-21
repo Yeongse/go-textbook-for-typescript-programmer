@@ -1,0 +1,15 @@
+$ go mod init example.com/hello
+go: creating new go.mod: module example.com/hello
+go: to add module requirements and sums:
+	go mod tidy
+$ cat go.mod
+module example.com/hello
+
+go 1.24.7
+$ go run .
+Hello, Go!
+$ go build
+$ du -h hello
+2.2M	hello
+$ ./hello
+Hello, Go!

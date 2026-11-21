@@ -1,0 +1,2 @@
+panic: interface conversion: interface {} is string, not int
+（以下、スタックトレースが続く）

@@ -1,0 +1,3 @@
+#cwd ch01/cpu
+go run .
+GOMAXPROCS=1 go run .

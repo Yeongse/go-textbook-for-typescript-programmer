@@ -1,0 +1,2 @@
+{"time":"2026-11-20T00:14:05.09551341+09:00","level":"INFO","msg":"order created","order_id":42,"amount":1200}
+{"time":"2026-11-20T00:14:05.09566442+09:00","level":"ERROR","msg":"payment failed","order_id":42,"err":"card declined"}

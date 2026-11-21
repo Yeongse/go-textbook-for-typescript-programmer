@@ -1,0 +1,252 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第9章</span></div>
+  <h1>標準ライブラリ：HTTP・JSON・DB</h1>
+  <p class="lead">GoのWeb APIは、標準ライブラリだけで書ける。HTTPサーバーとクライアント、JSONの変換、DBへの問い合わせ。この章では、その3つを<mark>フレームワークなしで組み立てる</mark>。第4章のinterface、第5章のエラー、第7章のcontextが、ここで一度に使われる。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li><code>net/http</code>でルーティングとミドルウェアを書ける</li>
+    <li>structとJSONを相互に変換し、入力を検証できる</li>
+    <li>時間切れと状態コードを正しく扱うHTTPクライアントを書ける</li>
+    <li>サーバーを安全に止められる</li>
+    <li><code>database/sql</code>で問い合わせとトランザクションを書ける</li>
+    <li>接続プールの上限が、処理時間にどう効くかを説明できる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch09-server"><span class="sec">9.1</span>HTTPサーバー</h2>
+<p>HTTPサーバーに必要な部品は、<code>net/http</code>パッケージにそろっています。</p>
+{{run ch09/hello_server.go}}
+{{fig http-flow|リクエストは、Serverが受け、ServeMuxがメソッドとパスで振り分け、Handlerが応答を書く。}}
+<p>処理する関数は、引数を2つ受け取ります。<code>http.ResponseWriter</code>は応答の書き込み先、<code>*http.Request</code>は受け取ったリクエストです。<code>ResponseWriter</code>は第4章で見た<code>io.Writer</code>を満たすので、<code>fmt.Fprintln</code>でそのまま書けます。</p>
+<p><code>ServeMux</code>は、パターンとHandlerの対応表です。パターンの書き方は次のとおりです。</p>
+<div class="tw"><table>
+  <tr><th>パターン</th><th>合うリクエスト</th></tr>
+  <tr><td><code>GET /hello</code></td><td>メソッドがGETで、パスが<code>/hello</code>ちょうど</td></tr>
+  <tr><td><code>GET /users/{id}</code></td><td><code>/users/42</code>など。<code>{id}</code>の部分は<code>r.PathValue("id")</code>で取り出す</td></tr>
+  <tr><td><code>/static/</code></td><td>末尾が<code>/</code>なら、<code>/static/</code>で始まるすべてのパス。メソッドは問わない</td></tr>
+  <tr><td><code>GET /files/{path...}</code></td><td><code>/files/</code>より後ろの残り全部を<code>path</code>として取り出す</td></tr>
+</table></div>
+<p>実行結果の後半2行は、<code>ServeMux</code>が自動で返した応答です。合うパターンがなければ404、パスは合うがメソッドが違えば405になります。</p>
+<aside class="note"><span class="nt">メモ</span><p>この節の例は、<code>httptest</code>パッケージを使い、ネットワークを通さずにHandlerを直接呼んでいます。Handlerは「リクエストを受け取り、応答を書く」だけのものなので、サーバーを立てなくても動かせます。第10章で、これをそのままテストに使います。</p></aside>
+
+<h3>サーバーとして起動する</h3>
+<p>実際にポートを開いて待ち受けるプログラムは、次の形になります。</p>
+{{code ch09/realserver/main.go|main.go}}
+{{term ch09/realserver.term}}
+<p>2つ目のコマンドは、サーバーを起動し、<code>curl</code>でリクエストを送り、終了の合図（SIGTERM）を送っています。タイムアウトの設定と、合図を受けてからの止め方は、9.6節で説明します。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>Node.jsでは、ルーティングやミドルウェアのためにExpressやNestJSを入れるのが普通です。Goでは、Go 1.22で<code>ServeMux</code>がメソッドとパスの変数に対応してから、標準ライブラリだけで書く構成が現実的になりました。</p>
+<p>依存性の注入やデコレータによる宣言も、Goにはありません。Handlerに必要なもの（DB、ロガー）は、structのフィールドに持たせ、<code>main</code>で組み立てて渡します。第11章で、その形を作ります。</p>
+</aside>
+
+<h2 id="ch09-mw"><span class="sec">9.2</span>Handlerとミドルウェア</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>Handler</dfn>は、<code>ServeHTTP(http.ResponseWriter, *http.Request)</code>というメソッドを1つ持つinterface。HTTPリクエストを処理するものは、すべてこれを満たす。</p>
+<p class="src">出典：<a href="https://pkg.go.dev/net/http">Package net/http</a></p>
+</aside>
+<p><code>ServeMux</code>も、自分で書いた関数も、サーバーから見れば同じ<code>Handler</code>です。関数は、<code>http.HandlerFunc</code>という型に変換すると<code>Handler</code>になります。<code>HandlerFunc</code>は、関数の型に<code>ServeHTTP</code>メソッドを付けたものです。第4章で見たとおり、メソッドはstruct以外の型にも付けられます。</p>
+<p>この単純さのおかげで、<mark>Handlerを受け取ってHandlerを返す関数</mark>を書くだけで、共通の処理を前後に足せます。これがミドルウェアです。</p>
+{{run ch09/middleware.go}}
+{{fig middleware-onion|ミドルウェアは、Handlerを包むHandler。リクエストは外側から内側へ、応答は内側から外側へ通る。}}
+<p><code>logging(recovering(mux))</code>と包むと、リクエストは<code>logging</code>、<code>recovering</code>、<code>mux</code>の順に通ります。<code>/boom</code>ではHandlerがpanicしていますが、<code>recovering</code>の<code>defer</code>が受け止めて、500を返しています。第5章で見た、<code>recover</code>を使ってよい数少ない場面です。</p>
+<p>認証、リクエストIDの付与、処理時間の計測、アクセスログ。Web APIで共通にしたい処理は、どれもこの形で書けます。</p>
+
+<h2 id="ch09-json"><span class="sec">9.3</span>JSON</h2>
+<p>JSONとGoの値の変換は、<code>encoding/json</code>パッケージが受け持ちます。TypeScriptとの違いがはっきり出るところです。</p>
+{{cmprun ch09/json_basic.ts ch09/json_basic.go}}
+<p>TypeScriptの<code>JSON.parse</code>は、結果に型を付けても、中身が型どおりかを確かめません。<code>id</code>が文字列のまま通り、<code>+ 1</code>は文字列の連結になります。確かめるには、zodのような検証ライブラリを別に使います。</p>
+<p>Goの<code>json.Unmarshal</code>は、structの型に合わない値が来ると、エラーを返します。<mark>型の検証が、変換と一緒に行われます</mark>。</p>
+{{fig json-map|encoding/jsonは、structのタグを見て、フィールドとJSONのキーを対応させる。}}
+<h3>タグ</h3>
+<p>フィールドの後ろのバッククォートで囲んだ文字列を、structタグと呼びます。<code>encoding/json</code>は、ここからJSONでのキーの名前と、出力のしかたを読み取ります。</p>
+{{run ch09/json_tags.go}}
+<ol>
+  <li>変換の対象は、大文字で始まるフィールドだけです。<code>encoding/json</code>は別のパッケージなので、小文字のフィールドには触れません。</li>
+  <li><code>omitempty</code>を付けたフィールドは、ゼロ値のとき出力されません。<code>Note</code>が出ていないのは、このためです。</li>
+  <li><code>time.Time</code>は、RFC 3339の形式の文字列になります。</li>
+  <li>読み込むとき、JSONにないキーのフィールドはゼロ値のまま残ります。structにないキーは、既定では無視されます。</li>
+</ol>
+
+<h3>ないことと、ゼロであること</h3>
+<p>4つ目の性質には注意が要ります。<code>{"price": 0}</code>と<code>{}</code>は、<code>Price int</code>で受けると、どちらも0になって区別がつきません。区別したいときは、フィールドをポインタにします。</p>
+{{run ch09/json_optional.go}}
+<p>キーがなければ<code>nil</code>、あればその値へのポインタになります。一部のフィールドだけを更新するAPIで使う形です。</p>
+<p>後半は、知らないキーをエラーにする設定です。<code>json.NewDecoder</code>で読み、<code>DisallowUnknownFields</code>を呼んでおくと、キーの打ち間違い（<code>prise</code>）を見逃しません。外部から受け取る入力には、この設定を勧めます。</p>
+<aside class="note"><span class="nt">メモ</span><p>Go 1.27で、作り直された<code>encoding/json/v2</code>が標準ライブラリに加わりました。この章の例は、検証環境のGo 1.24で動く従来の<code>encoding/json</code>を使っています。</p></aside>
+
+<h2 id="ch09-api"><span class="sec">9.4</span>JSONのAPIを書く</h2>
+<p>ここまでの部品を組み合わせて、JSONを受け取り、JSONを返すHandlerを書きます。</p>
+{{run ch09/api.go}}
+<p>Handlerの中の流れは、どのAPIでもほぼ同じです。</p>
+<ol>
+  <li>本文の大きさに上限を付ける。付けないと、巨大なリクエストでメモリを使い切られる。</li>
+  <li>JSONをstructに読み込む。形式や型がおかしければ400を返す。</li>
+  <li>値の中身を確かめる。業務の決まりに合わなければ422を返す。</li>
+  <li>処理をして、結果をJSONで返す。</li>
+</ol>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>エラーの応答を書いたあとの<code>return</code>を忘れると、処理がそのまま続き、応答が2回書かれます。Goのコンパイラは、これを指摘しません。エラーを書く行と<code>return</code>は、必ず組にします。</p>
+<p>もう1つは順序です。状態コードとヘッダーは、本文より先に送られます。<code>WriteHeader</code>を呼んだあと、または本文を書き始めたあとにヘッダーを設定しても、反映されません。<code>writeJSON</code>のように、ヘッダー、状態コード、本文の順に書く関数を1つ用意して、必ずそれを通します。</p>
+</aside>
+
+<h2 id="ch09-client"><span class="sec">9.5</span>HTTPクライアント</h2>
+<p>ほかのサービスのAPIを呼ぶ側も、<code>net/http</code>で書きます。</p>
+{{run ch09/client.go}}
+<ol>
+  <li><code>http.NewRequestWithContext</code>でリクエストを作る。contextを渡しておくと、呼び出し元が取り消したとき、通信も止まる。</li>
+  <li><code>res.Body</code>は必ず閉じる。<code>defer res.Body.Close()</code>を、エラーの確認の直後に書く。</li>
+  <li>状態コードを自分で確かめる。<code>client.Do</code>がエラーを返すのは、通信そのものが失敗したときだけ。404や500は、正常な応答として返ってくる。</li>
+</ol>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p><code>http.Get</code>や<code>http.DefaultClient</code>には、時間切れの設定がありません。相手が応答を返さないと、いつまでも待ち続けます。第7章で見た、goroutineが残り続ける原因になります。本番のコードでは、<code>Timeout</code>を設定した<code>http.Client</code>を自分で作ります。</p>
+</aside>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch09/clientbench/client_test.go|client_test.go}}
+{{term ch09/clientbench.term}}
+<p><code>Client</code>を使い回す場合と、リクエストのたびに作る場合の比較です。毎回作るほうは、数倍の時間がかかっています。同じマシンの中の通信でこの差です。ネットワーク越しで、暗号化（TLS）の手続きも加わると、差はさらに広がります。</p>
+</aside>
+{{fig conn-reuse|Clientを使い回すと、接続も使い回される。毎回作ると、毎回つなぎ直す。}}
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p><code>http.Client</code>の中の<code>Transport</code>は、相手先ごとに、使い終わった接続を取っておきます。次のリクエストは、取っておいた接続をそのまま使います。<code>Client</code>を作り直すと、この取り置きが引き継がれず、接続を一から張り直すことになります。</p>
+<p>接続が取り置きに戻るのは、応答の本文を最後まで読み、閉じたときです。本文を読まずに閉じると、その接続は使い回されません。</p>
+</aside>
+<p><code>http.Client</code>は、複数のgoroutineから同時に使えます。プログラムの起動時に1つ作り、使い回します。</p>
+
+<h2 id="ch09-inside"><span class="sec">9.6</span>サーバーの内部</h2>
+{{fig server-goroutines|net/httpのサーバーは、接続ごとにgoroutineを1つ起動する。Handlerは、そのgoroutineの中で呼ばれる。}}
+<p><code>net/http</code>のサーバーは、接続を受けるたびにgoroutineを起動し、その中でHandlerを呼びます。応答に100ミリ秒かかるHandlerに、同時に50件のリクエストを送ってみます。</p>
+{{run ch09/perconn.go}}
+<p>50件が、1件ぶんの時間で終わっています。Handlerの中の<code>time.Sleep</code>は、ほかのリクエストを止めていません。DBの問い合わせや外部APIの呼び出しを、Handlerの中で「待つ」形で書いてよいのは、このためです。</p>
+<p>この作りから、守るべきことが2つ出てきます。</p>
+<ol>
+  <li>Handlerは、複数のgoroutineから同時に呼ばれます。Handlerどうしで共有する変数（カウンタ、キャッシュ、mapなど）は、第7章の方法で守ります。</li>
+  <li>リクエストの数だけgoroutineが増えます。1件の処理が終わらなければ、goroutineはたまり続けます。すべての待ちに、上限の時間を付けます。</li>
+</ol>
+
+<h3>タイムアウト</h3>
+<p>9.1節の<code>http.Server</code>に設定した4つの時間は、サーバー側の上限です。</p>
+<div class="tw"><table>
+  <tr><th>設定</th><th>何の上限か</th></tr>
+  <tr><td><code>ReadHeaderTimeout</code></td><td>リクエストのヘッダーを読み終えるまで</td></tr>
+  <tr><td><code>ReadTimeout</code></td><td>本文を含む、リクエスト全体を読み終えるまで</td></tr>
+  <tr><td><code>WriteTimeout</code></td><td>応答を書き終えるまで。Handlerの処理時間を含む</td></tr>
+  <tr><td><code>IdleTimeout</code></td><td>つないだままの接続で、次のリクエストを待つ時間</td></tr>
+</table></div>
+<p>どれも既定値は「上限なし」です。<code>http.ListenAndServe(addr, handler)</code>と1行で起動すると、上限のないサーバーになります。データをわざと少しずつ送ってくる相手に、接続を占有され続けます。本番では、<code>http.Server</code>を自分で作って設定します。</p>
+
+<h3>安全に止める</h3>
+<p>デプロイのたびに、サーバーは止められます。処理中のリクエストを途中で切らないために、<code>Shutdown</code>を使います。</p>
+{{run ch09/shutdown.go}}
+<p><code>Shutdown</code>は、新しい接続の受け付けをやめ、処理中のリクエストが終わるのを待ってから戻ります。処理に200ミリ秒かかるリクエストの途中で呼んでいますが、クライアントは正常な応答を受け取っています。</p>
+<p>9.1節の<code>main</code>は、これを終了の合図と組み合わせたものです。<code>signal.NotifyContext</code>は、合図を受けると取り消されるcontextを返します。<code>&lt;-ctx.Done()</code>で合図を待ち、<code>Shutdown</code>を呼び、戻ってから<code>main</code>を終えます。<code>Shutdown</code>に渡すcontextには期限を付け、いつまでも待たないようにします。</p>
+
+<h2 id="ch09-db"><span class="sec">9.7</span>database/sql</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>database/sql</dfn>は、SQLを使うDBへの共通の窓口になるパッケージ。DBごとの通信は<dfn>ドライバ</dfn>という別のパッケージが受け持ち、アプリケーションのコードは<code>database/sql</code>のAPIだけを使う。</p>
+<p class="src">出典：<a href="https://pkg.go.dev/database/sql">Package database/sql</a></p>
+</aside>
+<aside class="note"><span class="nt">メモ</span>
+<p>この教材の検証環境には、PostgreSQLなどのDBも、ドライバを取得するためのネットワークもありません。そこで、決まった形のSQLだけを解釈してメモリ上に保存する、検証用の小さなドライバ（<code>fakedb</code>）を用意しました。</p>
+<p><code>database/sql</code>を使う側のコードは、本物のDBに対するものと同じです。変わるのは、importするドライバ、<code>sql.Open</code>に渡す名前と接続先、そしてプレースホルダの書き方です。PostgreSQLでは<code>?</code>の代わりに<code>$1</code>、<code>$2</code>と書きます。</p>
+</aside>
+{{code ch09/shopdb/cmd/query/main.go|main.go}}
+{{term ch09/shopdb_query.term}}
+<div class="tw"><table>
+  <tr><th>メソッド</th><th>使う場面</th><th>注意</th></tr>
+  <tr><td><code>ExecContext</code></td><td>結果の行を返さない文。INSERT、UPDATE、DELETE</td><td>影響した行数は、戻り値の<code>RowsAffected()</code>でわかる</td></tr>
+  <tr><td><code>QueryRowContext</code></td><td>高々1行を返す問い合わせ</td><td>行がなければ、<code>Scan</code>が<code>sql.ErrNoRows</code>を返す</td></tr>
+  <tr><td><code>QueryContext</code></td><td>複数行を返す問い合わせ</td><td><code>rows.Close()</code>を<code>defer</code>し、最後に<code>rows.Err()</code>を確かめる</td></tr>
+</table></div>
+<p><code>Scan</code>は、行の列を、渡したポインタの先へ順に書き込みます。列の型と変数の型が合わなければ、エラーになります。<code>carol</code>を探した結果は、第5章の形になっています。文脈を足して包んだエラーから、<code>errors.Is</code>で<code>sql.ErrNoRows</code>を見分けています。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>SQLの文字列に、値を<code>+</code>や<code>fmt.Sprintf</code>で埋め込んではいけません。値の中にSQLとして解釈される文字が入っていると、意図しない文が実行されます（SQLインジェクション）。値は必ずプレースホルダで渡します。プレースホルダの値は、SQLの文とは別にDBへ送られ、文の一部として解釈されることがありません。</p>
+</aside>
+
+<h3>トランザクション</h3>
+<p>口座から口座へ送金する処理を考えます。引き落としと入金は、両方が成功するか、どちらも行われないかの、どちらかでなければなりません。</p>
+{{code ch09/shopdb/cmd/tx/main.go|main.go}}
+{{term ch09/shopdb_tx.term}}
+{{fig tx-flow|トランザクションの中の変更は、Commitするまで確定しない。途中で抜ければ、Rollbackですべて取り消される。}}
+<p>2回目の送金は、残高が足りません。引き落としのUPDATEは実行されましたが、<code>ErrInsufficient</code>を返して関数を抜けるとき、<code>defer</code>の<code>Rollback</code>が取り消しています。残高は、送金の前のままです。</p>
+<ol>
+  <li><code>BeginTx</code>の直後に<code>defer tx.Rollback()</code>を書く。どこで<code>return</code>しても、panicしても、取り消される。<code>Commit</code>のあとの<code>Rollback</code>は何もしない。</li>
+  <li>トランザクションの中の文は、<code>db</code>ではなく<code>tx</code>のメソッドで実行する。<code>db</code>で実行した文は、別の接続に流れ、トランザクションの外になる。</li>
+  <li><code>Commit</code>もエラーを返す。戻り値をそのまま返すか、確かめる。</li>
+</ol>
+<p>複数の送金が同時に走るときに残高を正しく保つ方法（行のロック、条件つきの更新）は、第11章で扱います。</p>
+
+<h3>接続プール</h3>
+<p><code>sql.Open</code>が返す<code>*sql.DB</code>は、1本の接続ではありません。接続のプールです。</p>
+{{fig db-pool|sql.DBは接続のプール。上限まで接続を開き、足りなければ空くまで待たせる。}}
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch09/shopdb/cmd/pool/main.go|main.go}}
+{{term ch09/shopdb_pool.term}}
+<p>100ミリ秒かかる問い合わせを、同時に6つ投げています。接続の上限が6なら、全部が同時に走って100ミリ秒です。上限が2なら、2つずつ順に走って300ミリ秒。上限が1なら、1つずつで600ミリ秒かかります。</p>
+<p>最後の行は、期限を付けたcontextで遅い問い合わせを投げた結果です。50ミリ秒で打ち切られ、<code>context.DeadlineExceeded</code>が返っています。接続が空くのを待っているあいだに期限が来た場合も、同じエラーになります。</p>
+</aside>
+<p>9.6節で見たとおり、サーバーはリクエストの数だけgoroutineを起動します。しかし、DBの接続はその数だけ開けるわけではありません。プールの上限が、同時に処理できるリクエスト数の実質的な上限になります。</p>
+<div class="tw"><table>
+  <tr><th>設定</th><th>意味</th><th>既定値</th></tr>
+  <tr><td><code>SetMaxOpenConns</code></td><td>同時に開く接続の上限</td><td>無制限</td></tr>
+  <tr><td><code>SetMaxIdleConns</code></td><td>使っていない接続を、閉じずに取っておく数</td><td>2</td></tr>
+  <tr><td><code>SetConnMaxLifetime</code></td><td>1本の接続を使い続ける時間の上限</td><td>無制限</td></tr>
+</table></div>
+<ol>
+  <li><code>*sql.DB</code>は、起動時に1つ作って使い回す。複数のgoroutineから同時に使える。リクエストごとに<code>Open</code>しない。</li>
+  <li><code>sql.Open</code>は、接続先の確認をしない。起動時に<code>db.PingContext</code>を呼んで、つながることを確かめる。</li>
+  <li><code>SetMaxOpenConns</code>は必ず設定する。無制限のままだと、負荷が上がったときにDB側の上限に当たる。</li>
+  <li><code>rows.Close()</code>を忘れると、その接続がプールに戻らない。忘れた回数だけ、使える接続が減っていく。</li>
+  <li>すべての問い合わせに、期限つきのcontextを渡す。</li>
+</ol>
+
+<h2 id="ch09-log"><span class="sec">9.8</span>ログ</h2>
+<p>ログは、<code>log/slog</code>パッケージで出します。メッセージに加えて、キーと値の組を付けられます。</p>
+{{run ch09/slog.go}}
+<p>1行が1件のJSONになっているので、ログを集める仕組みの側で、<code>order_id</code>で絞り込んだり、<code>level</code>で集計したりできます。値をメッセージの文字列に埋め込まず、キーと値で渡すのが要点です。</p>
+<p>このほかに、Web APIでよく使う標準ライブラリを挙げておきます。</p>
+<div class="tw"><table>
+  <tr><th>パッケージ</th><th>用途</th></tr>
+  <tr><td><code>time</code></td><td>時刻、時間の長さ、タイマー。<code>time.Duration</code>は整数で、単位を掛けて書く（<code>5 * time.Second</code>）</td></tr>
+  <tr><td><code>strings</code>、<code>strconv</code></td><td>文字列の操作、数と文字列の変換</td></tr>
+  <tr><td><code>io</code>、<code>bufio</code>、<code>os</code></td><td>読み書きのinterface、まとめ読み、ファイルと環境変数</td></tr>
+  <tr><td><code>errors</code>、<code>fmt</code></td><td>エラーの生成と判定、書式つきの出力</td></tr>
+  <tr><td><code>slices</code>、<code>maps</code>、<code>sort</code></td><td>sliceとmapの操作、並べ替え</td></tr>
+  <tr><td><code>crypto/rand</code>、<code>crypto/sha256</code></td><td>安全な乱数、ハッシュ</td></tr>
+  <tr><td><code>net/http/httptest</code>、<code>testing</code></td><td>テスト。第10章で扱う</td></tr>
+</table></div>
+
+<h2 id="ch09-ex"><span class="sec">9.9</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>1件を返すAPI</h3>
+  <p><code>GET /items/{id}</code>で、商品を1件JSONで返すHandlerを書いてください。<code>id</code>が数でなければ400、商品がなければ404を、エラーの内容を表すJSONとともに返します。</p>
+  <details><summary>解答</summary>
+  {{run ch09/ex_items.go}}
+  <p><code>r.PathValue</code>が返すのは文字列なので、<code>strconv.Atoi</code>で数に直します。直せなければ400です。エラーを書いたあとの<code>return</code>を忘れないでください。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>一部だけを更新する</h3>
+  <p>商品の名前と値段のうち、JSONで指定されたものだけを更新する関数<code>apply</code>を書いてください。<code>{"price": 0}</code>は値段を0にし、<code>{}</code>は何も変えません。</p>
+  <details><summary>解答</summary>
+  {{run ch09/ex_patch.go}}
+  <p>受け取る側のstructのフィールドをポインタにして、<code>nil</code>かどうかで「指定されたか」を見分けます。<code>item</code>は値で受け取っているので、呼び出し元の値は変わりません。3回の呼び出しは、どれも元の<code>pen</code>、120に対する結果です。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>やり直すクライアント</h3>
+  <p>相手が5xxを返したとき、待ち時間を倍にしながら、決まった回数までやり直す関数を書いてください。4xxのときはやり直しません。待っているあいだにcontextが取り消されたら、すぐにやめます。</p>
+  <details><summary>解答</summary>
+  {{run ch09/ex_retry.go}}
+  <p>待ち時間は<code>time.Sleep</code>ではなく、<code>select</code>で<code>time.After</code>と<code>ctx.Done()</code>の両方を待ちます。<code>Sleep</code>では、取り消されても待ち終わるまで気づけません。</p>
+  <p>やり直してよいのは、同じリクエストを2回送っても結果が変わらない場合だけです。送金のように、2回実行されては困る操作をやり直すには、相手の側に「同じ依頼は1回だけ処理する」仕組みが要ります。第11章で作ります。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li><code>ServeMux</code>は、メソッドとパスのパターンでHandlerに振り分ける。ミドルウェアは、Handlerを包むHandler。</li>
+  <li><code>encoding/json</code>は、タグを見てstructとJSONを変換する。型が合わなければエラーになる。ないこととゼロを区別するには、ポインタにする。</li>
+  <li>APIのHandlerは、上限を付ける、読み込む、確かめる、返す、の順。エラーを書いたら<code>return</code>する。</li>
+  <li>クライアントは、<code>Timeout</code>を設定した<code>http.Client</code>を1つ作って使い回す。本文は必ず閉じ、状態コードは自分で確かめる。</li>
+  <li>サーバーは、接続ごとにgoroutineを起動する。タイムアウトを設定し、<code>Shutdown</code>で止める。</li>
+  <li><code>*sql.DB</code>は接続のプール。1つ作って使い回し、上限を設定する。値はプレースホルダで渡す。</li>
+  <li>トランザクションは、<code>BeginTx</code>の直後に<code>defer tx.Rollback()</code>、最後に<code>Commit</code>。</li>
+</ul></div>

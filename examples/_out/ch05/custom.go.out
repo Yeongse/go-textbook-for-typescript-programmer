@@ -1,0 +1,2 @@
+register: age: must not be negative
+入力エラー: age

@@ -1,0 +1,3 @@
+#cwd ch06/shop
+find . -type f | sort
+go run ./cmd/api

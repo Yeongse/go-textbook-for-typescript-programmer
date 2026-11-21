@@ -1,0 +1,2 @@
+#cwd ch07/chanbench
+go test -bench .

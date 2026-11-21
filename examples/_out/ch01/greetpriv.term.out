@@ -1,0 +1,3 @@
+$ go run .
+# example.com/hello
+./main.go:10:20: name prefix not exported by package greet

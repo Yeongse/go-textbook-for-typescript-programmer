@@ -1,0 +1,11 @@
+$ go test -v
+=== RUN   TestCreateUser
+=== RUN   TestCreateUser/正しい入力
+=== RUN   TestCreateUser/名前が空
+=== RUN   TestCreateUser/JSONでない
+--- PASS: TestCreateUser (0.00s)
+    --- PASS: TestCreateUser/正しい入力 (0.00s)
+    --- PASS: TestCreateUser/名前が空 (0.00s)
+    --- PASS: TestCreateUser/JSONでない (0.00s)
+PASS
+ok  	example.com/api	0.003s

@@ -1,0 +1,11 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/prealloc
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkGrow-2          	     562	   2247576 ns/op	 4101376 B/op	      28 allocs/op
+BenchmarkPrealloc-2      	    6566	    193856 ns/op	  802816 B/op	       1 allocs/op
+BenchmarkMapGrow-2       	     205	   5671336 ns/op	 4729910 B/op	     532 allocs/op
+BenchmarkMapPrealloc-2   	     321	   3195127 ns/op	 2364596 B/op	     258 allocs/op
+PASS
+ok  	example.com/prealloc	5.942s

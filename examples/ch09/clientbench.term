@@ -1,0 +1,2 @@
+#cwd ch09/clientbench
+go test -bench . -benchtime 2000x

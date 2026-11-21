@@ -1,0 +1,293 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第7章</span></div>
+  <h1>並行処理</h1>
+  <p class="lead">Goは、複数の処理を同時に進める仕組みを言語に組み込んでいる。goroutineで処理を起動し、channelで値を受け渡し、contextで止める。この章では、その3つの使い方と、<mark>同時に動くからこそ起きる不具合</mark>の防ぎ方、そしてそれを支えるスケジューラの動きを扱う。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li>goroutineを起動し、終わるのを待てる</li>
+    <li>channelと<code>select</code>で値を受け渡せる</li>
+    <li>データ競合を見つけ、<code>sync</code>パッケージで防げる</li>
+    <li>contextで処理を途中で止められる</li>
+    <li>goroutineが残り続ける不具合とデッドロックを避けられる</li>
+    <li>スケジューラがgoroutineをどう動かしているかを説明できる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch07-go"><span class="sec">7.1</span>goroutineを起動する</h2>
+<p>第1章で、goroutineを「ランタイムが管理する、軽い実行の流れ」と定義しました。起動するには、関数の呼び出しの前に<code>go</code>と書きます。</p>
+{{run ch07/nowait.go}}
+<p>goroutineの中の<code>Println</code>は、表示されていません。<code>go</code>は、関数を起動したらすぐ次の行へ進みます。終わるのを待ちません。そして<mark><code>main</code>関数が終わると、ほかのgoroutineが途中でも、プログラム全体が終わります</mark>。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptで<code>async</code>関数を<code>await</code>なしで呼ぶと、<code>Promise</code>が返ります。あとからその<code>Promise</code>を<code>await</code>すれば、結果を受け取れます。Node.jsは、やり残した処理があるあいだ終了しません。</p>
+<p>Goの<code>go</code>は、何も返しません。結果を受け取る手段も、終わるのを待つ手段も、自分で用意します。<code>main</code>が終われば、待たずに終了します。</p>
+</aside>
+
+<h2 id="ch07-wait"><span class="sec">7.2</span>終わるのを待つ</h2>
+<p>複数のgoroutineが終わるのを待つには、<code>sync.WaitGroup</code>を使います。TypeScriptの<code>Promise.all</code>と並べます。</p>
+{{cmprun ch07/promise_all.ts ch07/waitgroup.go}}
+{{fig seq-vs-conc|順に実行すると合計の時間、同時に実行するといちばん長いものの時間がかかる。}}
+<p><code>WaitGroup</code>は、終わっていないgoroutineの数を数えるカウンタです。</p>
+<ol>
+  <li><code>Add(1)</code>で数を1つ増やす。goroutineを起動する前に呼ぶ。</li>
+  <li><code>Done()</code>で数を1つ減らす。<code>defer</code>で書いておくと、途中で<code>return</code>しても忘れない。</li>
+  <li><code>Wait()</code>は、数が0になるまで待つ。</li>
+</ol>
+<p><code>Promise.all</code>は結果の配列を返しますが、<code>WaitGroup</code>は待つだけです。結果は、あらかじめ用意したsliceに、goroutineごとに別の添字で書き込んでいます。別々の要素への書き込みは、互いにぶつかりません。同じ変数に複数のgoroutineが書くとどうなるかは、7.5節で扱います。</p>
+<aside class="note"><span class="nt">メモ</span><p>Go 1.25で、<code>Add</code>、<code>go</code>、<code>Done</code>をまとめて行う<code>wg.Go(func() { ... })</code>が追加されました。1.25以降だけを対象にするコードでは、こちらのほうが短く書けます。この教材は、検証環境の1.24でも動く書き方で統一しています。</p></aside>
+
+<h2 id="ch07-chan"><span class="sec">7.3</span>channel</h2>
+<p>goroutineのあいだで値を受け渡す通り道が、channelです。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>channel</dfn>は、決まった型の値を、goroutineからgoroutineへ送るための通り道。<code>make(chan 型)</code>で作る。<code>ch &lt;- v</code>で送り、<code>v := &lt;-ch</code>で受け取る。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+{{run ch07/chan_basic.go}}
+<p>矢印<code>&lt;-</code>は、値の流れる向きを表します。<code>ch &lt;- v</code>はchannelへ入れる、<code>&lt;-ch</code>はchannelから取り出す、です。</p>
+<p>この例のchannelには、値をためておく場所がありません。送る側は、受け取る相手が現れるまで待ちます。受け取る側は、値が届くまで待ちます。<mark>送ると受け取るが同時に成り立って、はじめて両方が先へ進みます</mark>。値の受け渡しが、そのまま待ち合わせになっています。</p>
+
+<h3>バッファ</h3>
+<p><code>make</code>の2つ目の引数に数を渡すと、その数だけ値をためられるchannelになります。</p>
+{{run ch07/chan_buffered.go}}
+{{fig chan-kinds|バッファなしのchannelは手渡し、バッファありのchannelは決まった数までためられる行列。}}
+<div class="tw"><table>
+  <tr><th>種類</th><th>送る側が待つとき</th><th>受け取る側が待つとき</th></tr>
+  <tr><td>バッファなし</td><td>受け取る相手が現れるまで</td><td>送る相手が現れるまで</td></tr>
+  <tr><td>バッファあり</td><td>バッファがいっぱいのあいだ</td><td>バッファが空のあいだ</td></tr>
+</table></div>
+<p>まずバッファなしで書き、理由があるときだけバッファを付けます。バッファは、送る側と受け取る側の速さのずれを吸収しますが、いっぱいになれば結局待つことになります。遅さを隠すだけで、解決はしません。</p>
+
+<h3>closeとrange</h3>
+<p>送る側は、これ以上送らないことを<code>close</code>で知らせます。受け取る側は、<code>for range</code>で、closeされるまで受け取り続けられます。</p>
+{{run ch07/chan_close.go}}
+<p><code>produce</code>の戻り値の型<code>&lt;-chan int</code>は、受け取り専用のchannelです。<code>chan&lt;- int</code>と書けば、送り専用になります。関数の引数や戻り値に向きを書いておくと、逆向きの操作がコンパイルエラーになります。</p>
+<p>channelの状態ごとの動きをまとめます。</p>
+<div class="tw"><table>
+  <tr><th>操作</th><th>開いている</th><th>closeずみ</th><th>nil</th></tr>
+  <tr><td>送る</td><td>入るまで待つ</td><td>panic</td><td>永遠に待つ</td></tr>
+  <tr><td>受け取る</td><td>届くまで待つ</td><td>残りを受け取る。空ならゼロ値と<code>false</code></td><td>永遠に待つ</td></tr>
+  <tr><td><code>close</code></td><td>closeされる</td><td>panic</td><td>panic</td></tr>
+</table></div>
+<p>closeは、送る側の仕事です。受け取る側がcloseすると、送る側がpanicします。送る側が複数いるときは、全員が終わったことを<code>WaitGroup</code>で確かめてから、1か所でcloseします。7.7節で、その形が出てきます。</p>
+
+<h2 id="ch07-select"><span class="sec">7.4</span>select</h2>
+<p>複数のchannelを同時に待つには、<code>select</code>を使います。形は<code>switch</code>に似ていますが、caseに書くのはchannelの送受信です。</p>
+{{run ch07/select_timeout.go}}
+<ol>
+  <li><code>select</code>は、どれかのcaseが進めるようになるまで待ちます。進めるcaseが1つあれば、それを実行します。</li>
+  <li>同時に複数のcaseが進めるときは、その中から無作為に1つが選ばれます。上に書いたものが優先されるわけではありません。</li>
+  <li><code>default</code>があると、待ちません。どのcaseもすぐに進めなければ、<code>default</code>を実行します。</li>
+</ol>
+<p><code>time.After(d)</code>は、<code>d</code>だけ経つと値が届くchannelを返します。<code>select</code>のcaseに並べると、時間切れを書けます。</p>
+
+<h2 id="ch07-race"><span class="sec">7.5</span>データ競合</h2>
+<p>ここまでの例は、goroutineごとに別の変数に書いていました。同じ変数に、複数のgoroutineが同時に書くとどうなるでしょうか。</p>
+{{code ch07/racedemo/main.go|main.go}}
+{{term ch07/racedemo.term}}
+<p>2つのgoroutineが100万回ずつ足したので、200万になるはずです。しかし、結果は200万に届かず、実行するたびに違う数になります。</p>
+{{fig race-interleave|counter++は「読む、足す、書く」の3手順。2つのgoroutineの手順が入り混じると、片方の結果が消える。}}
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>データ競合</dfn>は、ある変数への書き込みが、同じ変数への別の読み書きと同時に起きること。すべてのアクセスが<code>sync/atomic</code>によるものである場合は除く。</p>
+<p class="src">出典：<a href="https://go.dev/ref/mem">The Go Memory Model</a></p>
+</aside>
+<p>データ競合のあるプログラムは、結果が実行のたびに変わります。数がずれるだけでは済まないこともあります。sliceやmap、interface、文字列のように、複数の部品でできた値を同時に読み書きすると、部品どうしがちぐはぐな値を読んでしまい、メモリを壊すことがあります。</p>
+
+<h3>見つける</h3>
+<p>3つ目のコマンドの<code>-race</code>は、データ競合を実行中に見つける検出器を有効にします。出力には、競合した2つのアクセスが、ファイル名と行番号つきで示されています。どちらも17行目、<code>counter++</code>の行です。</p>
+<p>検出器は、実際に起きた競合だけを報告します。テストで通らなかった経路の競合は見つかりません。<code>go test -race</code>をCIで常に回し、並行処理を通るテストを書いておくことが、いちばんの備えになります。</p>
+<aside class="note trap wide"><span class="nt">落とし穴</span>
+<p>mapは、複数のgoroutineから同時に書くと、ランタイムが検知してプログラムを止めます。<code>recover</code>では回復できません。</p>
+{{run ch07/mapcrash_panic.go}}
+<p>読むだけなら同時でも安全です。1つでも書くgoroutineがあるなら、次に見る方法で守ります。</p>
+</aside>
+
+<h3>防ぐ</h3>
+<p>防ぎ方は、同時に触らせないことです。<code>sync.Mutex</code>は、1つのgoroutineだけが通れる鍵です。</p>
+{{run ch07/counter_fixed.go}}
+<p><code>Lock</code>から<code>Unlock</code>までのあいだは、ほかのgoroutineが同じ<code>Lock</code>を呼んでも、そこで待たされます。「読む、足す、書く」の3手順が、途中で割り込まれなくなります。</p>
+<ol>
+  <li><code>Mutex</code>は、守るフィールドのすぐ上に書く。何を守る鍵なのかが、読む人に伝わる。</li>
+  <li><code>Lock</code>の直後に<code>defer Unlock()</code>を書く。途中で<code>return</code>しても、panicしても、鍵が返る。</li>
+  <li>読むだけのメソッドでも<code>Lock</code>する。書き込みと同時に読めば、それもデータ競合になる。</li>
+  <li><code>Mutex</code>を持つstructは、コピーしない。コピーすると鍵も別物になる。メソッドはポインタレシーバにする。</li>
+</ol>
+<p>数を1つ足す、値を1つ入れ替える、といった単純な操作は、<code>sync/atomic</code>でも守れます。例の<code>atomic.Int64</code>がそれです。</p>
+{{fig share-vs-own|データを守る2つの形。鍵をかけて順に触るか、触る役を1つのgoroutineに決めて頼むか。}}
+<p>もう1つの形は、データに触るgoroutineを1つに決め、ほかのgoroutineはchannelで頼むことです。触るのが1つだけなら、競合は起きようがありません。Goには「メモリを共有して通信するな、通信してメモリを共有せよ」という標語があり、この形を指しています。</p>
+<div class="tw"><table>
+  <tr><th>道具</th><th>使う場面</th></tr>
+  <tr><td><code>sync.Mutex</code></td><td>structの中の状態を守る。キャッシュ、カウンタ、接続の一覧</td></tr>
+  <tr><td><code>sync.RWMutex</code></td><td>読むほうが書くより圧倒的に多い状態を守る。読む側どうしは同時に通れる</td></tr>
+  <tr><td><code>sync/atomic</code></td><td>数やフラグ1つだけを守る</td></tr>
+  <tr><td><code>sync.Once</code></td><td>初期化を、何度呼ばれても1回だけ実行する</td></tr>
+  <tr><td>channel</td><td>仕事や結果を受け渡す。処理の流れをつなぐ</td></tr>
+</table></div>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch07/counterbench/counter_test.go|counter_test.go}}
+{{term ch07/counterbench.term}}
+<p>2つのgoroutineが奪い合う状況で、同じ「1を足す」を3通りに書いた結果です。どれも1回あたり数十ナノ秒で、channelで頼む形がいちばん時間がかかっています。channelは、値を運ぶたびに、内部の鍵を取り、待っているgoroutineを起こす仕事をするからです。</p>
+<p>状態を守るだけなら<code>Mutex</code>か<code>atomic</code>が向いています。channelは、守るための道具というより、仕事を受け渡すための道具です。</p>
+</aside>
+
+<h2 id="ch07-context"><span class="sec">7.6</span>context</h2>
+<p>起動したgoroutineを、外から止めたいことがあります。利用者がリクエストを取り消した、時間がかかりすぎた、ほかの処理が失敗した、といった場合です。Goには、goroutineを外から強制的に止める手段がありません。止まってほしいと伝え、受け取った側が自分で止まります。その合図を運ぶのが<code>context</code>です。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>context</dfn>は、取り消しの合図、期限、リクエストに付随する値を、関数から関数へ運ぶ値。型は<code>context.Context</code>。取り消されると、<code>Done()</code>が返すchannelがcloseされる。</p>
+<p class="src">出典：<a href="https://pkg.go.dev/context">Package context</a></p>
+</aside>
+{{run ch07/context_cancel.go}}
+<p><code>context.WithCancel</code>は、新しいcontextと、それを取り消す関数<code>cancel</code>を返します。<code>cancel()</code>を呼ぶと、<code>ctx.Done()</code>のchannelがcloseされます。closeされたchannelからは、すぐに受け取れます。そのため、<code>select</code>の<code>case &lt;-ctx.Done()</code>が選ばれ、workerが自分で<code>return</code>します。</p>
+
+<h3>期限を付ける</h3>
+<p><code>context.WithTimeout</code>は、決まった時間が経つと自動で取り消されるcontextを作ります。TypeScriptの<code>AbortSignal.timeout</code>にあたります。</p>
+{{cmprun ch07/abort.ts ch07/context_timeout.go}}
+<p>取り消された理由は、<code>ctx.Err()</code>でわかります。<code>cancel</code>が呼ばれたなら<code>context.Canceled</code>、期限が切れたなら<code>context.DeadlineExceeded</code>です。第5章で見た<code>errors.Is</code>で見分けられます。</p>
+
+<h3>取り消しは下流へ伝わる</h3>
+{{run ch07/context_tree.go}}
+{{fig context-tree|contextは親子の木になる。取り消しは、取り消したcontextとその子孫にだけ伝わる。}}
+<p>contextは、別のcontextをもとに作ります。もとにしたほうが親、作られたほうが子です。親が取り消されると、子もすべて取り消されます。子を取り消しても、親やきょうだいには影響しません。</p>
+<p>Webサーバーでは、リクエストごとにcontextが1つ作られます。それをDBの呼び出しや外部APIの呼び出しに渡していくと、利用者が接続を切ったとき、その先の処理がまとめて止まります。</p>
+<ol>
+  <li>contextは、関数の最初の引数で受け取る。名前は<code>ctx</code>にする。</li>
+  <li>structのフィールドには入れない。呼び出しごとに引数で渡す。</li>
+  <li><code>cancel</code>は必ず呼ぶ。作った直後に<code>defer cancel()</code>と書く。呼ばないと、contextが使う資源が、親が取り消されるまで残る。</li>
+  <li>待つ処理や長いループでは、<code>ctx.Done()</code>を確かめる。確かめない関数は、取り消されても止まらない。</li>
+</ol>
+
+<h3>1つ失敗したら残りを止める</h3>
+<p>複数の処理を同時に走らせ、どれかが失敗したら残りを止める形は、実務でよく使います。<code>WaitGroup</code>とcontextを組み合わせて書けます。</p>
+{{run ch07/firsterr.go}}
+<p>task 2が200ミリ秒で失敗し、<code>cancel</code>を呼びました。300ミリ秒と400ミリ秒かかるはずだったtask 3とtask 4は、その時点で止まっています。全体も200ミリ秒で終わりました。</p>
+<aside class="note"><span class="nt">メモ</span><p>この形は、Goチームが配布している<code>golang.org/x/sync/errgroup</code>パッケージに、<code>errgroup.WithContext</code>として用意されています。実務ではそちらを使います。この教材の検証環境はネットワークにつながっておらず、外部のモジュールを取得できないため、同じ動きを標準ライブラリだけで書きました。</p></aside>
+
+<h2 id="ch07-patterns"><span class="sec">7.7</span>よく使う形</h2>
+<h3>worker pool</h3>
+<p>goroutineは軽いとはいえ、仕事の数だけ無制限に起動すると、相手のDBや外部APIに負荷をかけすぎます。決まった数のgoroutineで仕事を分け合う形が、worker poolです。</p>
+{{run ch07/worker_pool.go}}
+{{fig worker-pool|worker poolは、決まった数のgoroutineが1本のchannelから仕事を取り合う形。}}
+<p>終わり方の連鎖に注目してください。仕事を送り終えたら<code>jobs</code>をcloseします。すると各workerの<code>for range</code>が終わり、<code>wg.Done()</code>が呼ばれます。全員が終わると<code>wg.Wait()</code>が戻り、<code>results</code>がcloseされます。最後に、<code>main</code>の<code>for range</code>が終わります。<mark>closeが上流から下流へ順に伝わることで、全体がきれいに止まります</mark>。</p>
+
+<h3>同時に動く数を絞る</h3>
+<p>バッファありのchannelは、同時に動く数を制限する枠としても使えます。</p>
+{{run ch07/semaphore.go}}
+<p>10個のgoroutineを起動していますが、枠が3つなので、同時に処理に入れるのは3つまでです。枠に値を入れられたgoroutineだけが進み、終わったら値を取り出して枠を返します。</p>
+
+<h3>パイプライン</h3>
+<p>channelを受け取ってchannelを返す関数をつなぐと、処理の流れを段に分けられます。</p>
+{{run ch07/pipeline.go}}
+{{fig pipeline|パイプラインは、段と段をchannelでつなぐ。上流がcloseすると、終わりが下流へ順に伝わる。}}
+
+<h2 id="ch07-traps"><span class="sec">7.8</span>止まらない、終わらない</h2>
+<p>並行処理に特有の不具合を3つ見ます。</p>
+<h3>デッドロック</h3>
+{{run ch07/deadlock_panic.go}}
+<p>受け取る相手のいないchannelに送ろうとして、<code>main</code>が待ち続けています。すべてのgoroutineが待ちに入り、誰も先へ進めなくなると、ランタイムが検知してプログラムを止めます。</p>
+<p>検知されるのは、全員が止まったときだけです。Webサーバーのように、ほかのgoroutineが動いているプログラムでは、一部が止まっていても検知されません。</p>
+
+<h3>goroutineが残り続ける</h3>
+<p>次の<code>query</code>は、遅い処理を10ミリ秒で見切って先に帰ります。</p>
+{{run ch07/leak.go}}
+{{fig goroutine-leak|受け取る相手がいなくなったchannelに送ろうとするgoroutineは、プログラムが終わるまで残る。}}
+<p>バッファなしの場合、100回呼んだあとに100個のgoroutineが残っています。呼び出し側が先に帰ったので、結果を受け取る相手がいません。送ろうとしたgoroutineは、永遠に待ち続けます。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>goroutineリーク</dfn>は、もう必要のないgoroutineが、待ち続けたまま終わらずに残ること。そのgoroutineのスタックと、そこから参照されているメモリは、回収されない。</p>
+</aside>
+<p>バッファを1つ付けると、送る側は値をバッファに置いて終われます。残ったchannelは、誰からも参照されなくなり、GCが回収します。</p>
+<p>goroutineを起動するときは、<mark>そのgoroutineがいつ、どうやって終わるか</mark>を先に決めます。待つ処理には、contextか時間切れによる出口を必ず用意します。</p>
+
+<h3>closeしたchannelに送る</h3>
+{{run ch07/closed_panic.go}}
+<p>7.3節の表のとおり、closeずみのchannelへの送信はpanicです。受け取る側がcloseしたり、複数の送り手のうち1つがcloseしたりすると起きます。closeするのは送る側、それも1か所だけ、と決めておきます。</p>
+
+<h2 id="ch07-sched"><span class="sec">7.9</span>スケジューラの詳細</h2>
+<p>第1章で、スケジューラは多数のgoroutine（G）を、少数のOSスレッド（M）に割り当てて動かすと述べました。そのあいだに入るのがPです。ここでは、その動きをもう一段くわしく見ます。</p>
+<h3>goroutineは軽い</h3>
+{{run ch07/many.go}}
+<p>10万個のgoroutineを起動しても、かかる時間は1秒に届かず、メモリは1つあたり数KBです。</p>
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>OSのスレッドは、作るときに数MBのスタックを予約します。goroutineのスタックは、2KBから始まります。関数の呼び出しが深くなって足りなくなると、ランタイムが倍の大きさの領域を確保し、中身を写して引っ越します。</p>
+<p>この引っ越しができるのは、第2章で見たとおり、ランタイムがスタック上のポインタの位置を把握しているからです。引っ越し先に合わせて、ポインタを書き換えられます。</p>
+<p class="src">出典：<a href="https://go.dev/doc/go1.4">Go 1.4 Release Notes</a></p>
+</aside>
+{{fig stack-grow|goroutineのスタックは小さく始まり、足りなくなるたびに倍の領域へ引っ越す。}}
+
+<h3>待ち行列と横取り</h3>
+{{fig gmp-steal|Pは自分の待ち行列からGを取り出して動かす。空になったら、ほかのPの待ち行列から半分を取ってくる。}}
+<p>Pは、実行を待つGの行列を1つずつ持っています。Pの数は<code>GOMAXPROCS</code>で、ふつうはCPUのコア数です。MはPを1つつかみ、その行列からGを取り出して実行します。</p>
+<p>自分の行列が空になったPは、ほかのPの行列から半分を取ってきます。これを<strong>work stealing</strong>と呼びます。仕事が1つのPに偏っても、手の空いたPが引き取るので、コアが遊びません。</p>
+<p>行列をPごとに分けているのは、鍵の奪い合いを避けるためです。全体で1本の行列だと、Gを出し入れするたびに、すべてのスレッドが同じ鍵を取り合います。7.5節のベンチマークで見たとおり、奪い合いにはコストがかかります。</p>
+
+<h3>待つときに起きること</h3>
+{{fig gmp-block|channelやネットワークを待つGは、スレッドを使わずに待つ。システムコールで待つときは、Pが別のスレッドへ移る。}}
+<p>Gがchannelの送受信、<code>Mutex</code>、<code>time.Sleep</code>、ネットワークの読み書きで待ちに入ると、ランタイムはそのGを行列から外して脇に置きます。MとPは、すぐに次のGを動かします。待っているGは、スレッドを使いません。10万個のgoroutineが待っていても、OSスレッドは数本で足ります。</p>
+<p>ネットワークについては、ランタイムがOSの通知の仕組み（Linuxではepoll）をまとめて監視しています。データが届くと、待っていたGを行列に戻します。Node.jsのイベントループがしていることと同じです。違うのは、Goではそれがランタイムの中に隠れていて、コードは「読めるまで待つ」という普通の形で書けることです。</p>
+<p>ファイルの読み書きのように、OSの中で待たされるシステムコールでは、スレッドごと止まります。このときPは、止まったMから離れ、別のMに移って残りのGを動かし続けます。</p>
+
+<h3>譲らないgoroutine</h3>
+<p>待ちに入らず、計算を続けるgoroutineはどうなるでしょうか。同時に動けるgoroutineを1つに絞って確かめます。</p>
+{{run ch07/preempt.go}}
+<p>終わらないループが動いていますが、<code>main</code>は50ミリ秒後に戻ってきて、表示をしています。</p>
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>ランタイムは、長く走り続けているgoroutineを見つけると、そのスレッドにOSのシグナルを送って実行を中断させ、ほかのgoroutineに順番を回します。目安は10ミリ秒ほどです。この仕組みはGo 1.14で入りました。それより前は、関数を呼ばないループが、ほかのgoroutineとGCを止めてしまうことがありました。</p>
+<p class="src">出典：<a href="https://go.dev/doc/go1.14">Go 1.14 Release Notes</a></p>
+</aside>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>Node.jsでは、<code>await</code>に出会うまで、ほかの処理に切り替わりません。重い計算のループは、イベントループ全体を止めます。Goでは、ランタイムが割り込んで切り替えます。そのかわり、<mark>どの行のあいだでも、ほかのgoroutineが動く可能性があります</mark>。7.5節のデータ競合は、この性質から生まれます。</p>
+</aside>
+
+<h3>goroutineに分ければ速くなるわけではない</h3>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch07/chanbench/sum.go|sum.go}}
+{{term ch07/chanbench.term}}
+<p>100万個の数の合計を、3通りに書いた結果です。検証環境のCPUは2コアです。</p>
+<ol>
+  <li>要素を1つずつchannelで渡すと、1つのgoroutineで順に足すより、100倍前後遅くなります。足し算は1ナノ秒もかかりませんが、channelで1つ運ぶには数十ナノ秒かかるからです。</li>
+  <li>2つのかたまりに切り分けて渡すと、順に足すより速くなります。channelを通るのは、かたまりごとの結果だけです。</li>
+</ol>
+<p>goroutineに分ける単位は、受け渡しのコストより十分に重い仕事にします。HTTPリクエストやDBの問い合わせのように、待ち時間がミリ秒の単位の仕事なら、1件ずつ分けて問題ありません。</p>
+</aside>
+<div class="tw"><table>
+  <tr><th>仕事の種類</th><th>goroutineに分ける効果</th><th>数の目安</th></tr>
+  <tr><td>待ちが中心。通信、DB、ファイル</td><td>待ち時間が重なるので、大きく縮む</td><td>相手が耐えられる数で絞る</td></tr>
+  <tr><td>計算が中心</td><td>コア数ぶんまで縮む</td><td>コア数（<code>GOMAXPROCS</code>）まで</td></tr>
+  <tr><td>ごく軽い処理</td><td>受け渡しのほうが重く、かえって遅くなる</td><td>分けない</td></tr>
+</table></div>
+
+<h2 id="ch07-ex"><span class="sec">7.10</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>数を絞って同時に取得する</h3>
+  <p>idのsliceを受け取り、<code>fetch(id)</code>を同時に最大<code>limit</code>個まで実行して、結果を入力と同じ順で返す関数<code>FetchAll</code>を書いてください。</p>
+  <details><summary>解答</summary>
+  {{run ch07/ex_fetchall.go}}
+  <p>6件を3つずつ実行するので、50ミリ秒が2回ぶんで約100ミリ秒です。結果は、終わった順ではなく添字で書き込むので、入力の順が保たれます。goroutineごとに別の要素へ書いているので、鍵は要りません。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>止まる理由を探す</h3>
+  <p>次のプログラムは、合計を表示せずに止まります。理由を説明し、直してください。</p>
+  {{run ch07/ex_deadlock_panic.go}}
+  <details><summary>解答</summary>
+  <p><code>results</code>はバッファなしなので、3つのgoroutineは、受け取る相手が現れるまで送信で待ちます。ところが<code>main</code>は、受け取りを始める前に<code>wg.Wait()</code>で全員の終了を待っています。送る側は受け取りを待ち、受け取る側は送る側の終了を待つ。互いに相手を待って、全員が止まります。</p>
+  <p>待ってcloseする役を、別のgoroutineに任せます。<code>main</code>はすぐに受け取りを始められます。</p>
+  {{run ch07/ex_deadlockfix.go}}
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>時間切れを付ける</h3>
+  <p>関数<code>f</code>を実行し、<code>d</code>以内に終われば結果を、終わらなければエラーを返す関数<code>WithTimeout</code>を書いてください。<code>f</code>の戻り値の型は何でもよいものとします。時間切れのあとにgoroutineが残り続けないようにしてください。</p>
+  <details><summary>解答</summary>
+  {{run ch07/ex_timeout.go}}
+  <p>第6章の型パラメータを使っています。channelのバッファを1にしているのが要点です。時間切れで呼び出し側が先に帰っても、<code>f</code>を実行しているgoroutineは、結果をバッファに置いて終われます。</p>
+  <p>ただし、<code>f</code>そのものは止まっていません。時間切れのあとも、最後まで動き続けます。途中で止めたいなら、<code>f</code>がcontextを受け取り、自分で<code>ctx.Done()</code>を確かめる形にします。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li><code>go</code>は関数を起動して、待たずに次へ進む。<code>main</code>が終わると、プログラム全体が終わる。</li>
+  <li>終わるのを待つには<code>sync.WaitGroup</code>、値を受け渡すにはchannelを使う。</li>
+  <li>バッファなしのchannelは手渡し。送ると受け取るが同時に成り立つまで、先に来たほうが待つ。</li>
+  <li>closeは送る側が1か所で行う。closeずみのchannelに送るとpanicする。</li>
+  <li>同じ変数に複数のgoroutineが同時に触り、1つでも書き込みならデータ競合。<code>-race</code>で見つけ、<code>Mutex</code>か<code>atomic</code>で守るか、触る役を1つに決める。</li>
+  <li>goroutineは外から止められない。contextで合図を送り、受け取った側が自分で止まる。</li>
+  <li>goroutineを起動するときは、いつ、どうやって終わるかを先に決める。</li>
+  <li>goroutineは2KBのスタックから始まり、待つあいだスレッドを使わない。分ける単位は、受け渡しのコストより重い仕事にする。</li>
+</ul></div>

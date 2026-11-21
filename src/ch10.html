@@ -1,0 +1,189 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第10章</span></div>
+  <h1>テストとプロファイル</h1>
+  <p class="lead">Goは、テスト、ベンチマーク、プロファイルの道具を標準で備えている。テストのためのライブラリを選ぶ必要はない。この章では、テストの書き方と依存の差し替え方、そして<mark>遅い場所を推測ではなく計測で見つける</mark>手順を扱う。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li>テーブル駆動テストを書ける</li>
+    <li><code>httptest</code>でHandlerをテストできる</li>
+    <li>interfaceを使って、依存をテスト用の代役に差し替えられる</li>
+    <li><code>-race</code>と<code>-cover</code>を使える</li>
+    <li>ベンチマークを書き、結果を読める</li>
+    <li>プロファイルから、時間と確保の多い場所を特定できる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch10-first"><span class="sec">10.1</span>最初のテスト</h2>
+<p>金額の文字列を扱う小さなパッケージを、題材にします。</p>
+{{code ch10/amount/amount.go|amount.go}}
+<p>テストは、同じフォルダに、名前が<code>_test.go</code>で終わるファイルとして書きます。</p>
+{{fig test-files|テストは、対象と同じフォルダの_test.goに書く。go buildには含まれず、go testのときだけコンパイルされる。}}
+<p>テストの関数は、名前が<code>Test</code>で始まり、<code>*testing.T</code>を1つ受け取ります。</p>
+{{code ch10/amount/format_test.go|format_test.go}}
+{{term ch10/amount_run.term}}
+<p>Goのテストには、<code>expect(got).toBe(want)</code>のような専用の書き方がありません。<mark>普通の<code>if</code>で比べ、違っていたら<code>t.Errorf</code>で伝えます</mark>。失敗したときの表示を見ます。</p>
+{{code ch10/failing/discount.go|discount.go}}
+{{term ch10/failing.term}}
+<p>失敗した行と、<code>t.Errorf</code>に書いたメッセージが出ます。メッセージには、「何を呼んだか、何が返ったか、何を期待したか」を入れます。この3つがあれば、テストのコードを開かなくても、どこがおかしいかがわかります。</p>
+<div class="tw"><table>
+  <tr><th>メソッド</th><th>動き</th><th>使う場面</th></tr>
+  <tr><td><code>t.Errorf</code></td><td>失敗を記録して、続ける</td><td>ふつうはこちら。1回の実行で、複数の食い違いがわかる</td></tr>
+  <tr><td><code>t.Fatalf</code></td><td>失敗を記録して、そのテストを打ち切る</td><td>続けても意味がないとき。準備の失敗、<code>nil</code>の結果など</td></tr>
+</table></div>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptでは、JestやVitestを選び、設定ファイルを書き、<code>describe</code>、<code>it</code>、<code>expect</code>で書きます。Goでは、<code>go test</code>がそのまま使え、設定は要りません。書き方は、ふつうのGoのコードです。</p>
+<p>値の比較を短く書くための外部ライブラリ（testify、go-cmp）もあり、実務ではよく使われます。この教材は、標準ライブラリだけで書きます。</p>
+</aside>
+
+<h2 id="ch10-table"><span class="sec">10.2</span>テーブル駆動テスト</h2>
+<p><code>Parse</code>には、確かめたい入力がいくつもあります。入力ごとにテスト関数を書くと、同じ形のコードが並びます。Goでは、入力と期待値を表にして、ループで回します。</p>
+{{code ch10/amount/amount_test.go|amount_test.go}}
+{{fig table-test|テーブル駆動テストは、入力と期待値を表にし、1行ずつ同じ手順で確かめる。}}
+{{term ch10/amount_table.term}}
+<ol>
+  <li>ケースは、無名のstructのsliceで書きます。第3章で見た書き方です。</li>
+  <li><code>t.Run(名前, 関数)</code>で、ケースごとにサブテストを作ります。結果は、ケースの名前つきで1行ずつ表示されます。</li>
+  <li><code>-run</code>に正規表現を渡すと、名前の合うテストだけを実行します。<code>テスト名/ケース名</code>の形で、1つのケースまで絞れます。</li>
+  <li><code>-v</code>は、成功したテストも含めて、すべての経過を表示します。</li>
+</ol>
+<p>エラーの有無を先に<code>t.Fatalf</code>で確かめているのは、エラーのときに<code>got</code>を比べても意味がないからです。打ち切られるのは、そのサブテストだけです。残りのケースは実行されます。</p>
+<p>ファイルの最後の<code>FuzzParse</code>は、ファズテストです。<code>f.Add</code>で与えた入力は、ふつうの<code>go test</code>でも実行されます。<code>go test -fuzz=FuzzParse</code>と指定すると、入力を自動で変化させながら、失敗する入力を探し続けます。期待値を1つずつ書くのではなく、「負の数は返らない」「<code>Format</code>した結果を読み直すと元に戻る」のように、どの入力でも成り立つべき性質を書きます。</p>
+
+<h2 id="ch10-http"><span class="sec">10.3</span>Handlerをテストする</h2>
+<p>第9章で見たとおり、Handlerは<code>httptest</code>を使って、サーバーを立てずに呼べます。</p>
+{{code ch10/api/handler.go|handler.go}}
+{{code ch10/api/handler_test.go|handler_test.go}}
+{{term ch10/api.term}}
+<p><code>httptest.NewRequest</code>でリクエストを作り、<code>httptest.NewRecorder</code>を応答の書き込み先として渡します。Handlerが書いた状態コード、ヘッダー、本文は、Recorderに残ります。ルーティングを含めて確かめたいので、個々の関数ではなく、<code>NewMux()</code>が返す全体を呼んでいます。</p>
+
+<h2 id="ch10-fake"><span class="sec">10.4</span>依存を差し替える</h2>
+<p>DBや現在時刻に頼るコードは、そのままではテストしにくくなります。DBを用意する必要があり、結果が実行した時刻で変わるからです。</p>
+<p>第4章で、interfaceは使う側が定義すると述べました。それがここで効きます。</p>
+{{code ch10/coupon/coupon.go|coupon.go}}
+{{fig fake-swap|依存をinterfaceで受け取っておくと、テストでは軽い代役に差し替えられる。}}
+{{code ch10/coupon/coupon_test.go|coupon_test.go}}
+{{term ch10/coupon.term}}
+<ol>
+  <li><code>Service</code>は、具体的なDBの型ではなく、<code>Store</code>というinterfaceを受け取ります。必要なメソッドは<code>Find</code>の1つだけです。</li>
+  <li>テストでは、mapに<code>Find</code>メソッドを付けた<code>fakeStore</code>を渡します。interfaceを満たすのに宣言は要らないので、テストのファイルの中だけで完結します。</li>
+  <li>現在時刻は、<code>time.Now</code>を直接呼ばず、<code>now</code>というフィールドの関数を通して得ます。テストでは、決まった時刻を返す関数に差し替えます。「期限ちょうど」のような境界を、確実に試せます。</li>
+</ol>
+<p>テストが同じパッケージ（<code>package coupon</code>）にあるので、小文字のフィールド<code>now</code>にも触れます。外から使う側には、差し替えの口を見せずに済みます。</p>
+<aside class="note"><span class="nt">メモ</span>
+<p>代役には種類があります。決まった値を返すだけのもの（スタブ）、簡単な実装を持つもの（フェイク）、呼ばれ方を記録して検証するもの（モック）です。Goでは、上のように小さなフェイクを手で書くのが主流です。interfaceが小さければ、数行で書けるからです。</p>
+<p>DBの問い合わせそのものが正しいかは、フェイクでは確かめられません。そこは、本物のDBをコンテナで起動して行うテストで確かめます。</p>
+</aside>
+
+<h2 id="ch10-race"><span class="sec">10.5</span>並行処理のテスト</h2>
+<p>第7章のデータ競合は、ふつうのテストでは見つからないことがあります。</p>
+{{code ch10/racetest/hits.go|hits.go}}
+{{code ch10/racetest/hits_test.go|hits_test.go}}
+{{term ch10/racetest.term}}
+<p><code>go test</code>は通ります。たまたま2つのgoroutineが重ならなかっただけです。<code>-race</code>を付けると、検出器が、鍵なしでmapを読み書きしている行を報告し、テストを失敗にします。</p>
+<p>CIでは、常に<code>go test -race ./...</code>を実行します。実行は数倍遅くなりますが、本番で再現しにくい不具合を、テストの段階で止められます。</p>
+<aside class="note"><span class="nt">メモ</span><p><code>t.Parallel()</code>を呼んだテストは、ほかの<code>Parallel</code>なテストと同時に実行されます。時間のかかるテストを速く終わらせるためのものです。また、Go 1.25で<code>testing/synctest</code>が加わり、時間の経過を伴う並行処理を、実際に待たずにテストできるようになりました。</p></aside>
+
+<h2 id="ch10-cover"><span class="sec">10.6</span>カバレッジ</h2>
+<p>テストが、コードのどれだけを実行したかを測れます。</p>
+{{term ch10/amount_cover.term}}
+<p><code>-cover</code>は、実行された文の割合を表示します。<code>-coverprofile</code>で記録をファイルに出し、<code>go tool cover -func</code>に渡すと、関数ごとの内訳が出ます。<code>Tax</code>が一度も呼ばれていないことがわかります。<code>go tool cover -html=cover.out</code>とすると、実行されなかった行を色分けして、ブラウザで見られます。</p>
+<p>カバレッジは、「テストされていない場所」を見つける道具です。数字が高くても、確かめ方が甘ければ、不具合は通り抜けます。割合を目標にするより、抜けている分岐を見つけるために使います。</p>
+
+<h2 id="ch10-bench"><span class="sec">10.7</span>ベンチマーク</h2>
+<p>この教材では、第3章から何度もベンチマークを使ってきました。ここで、書き方と読み方を整理します。</p>
+{{code ch10/prof/email.go|email.go}}
+{{code ch10/prof/email_test.go|email_test.go}}
+{{term ch10/prof_bench.term}}
+{{fig bench-loop|ベンチマークは、合計が1秒ほどになるまで回数を増やして繰り返し、1回あたりの時間を割り出す。}}
+<p>ベンチマークの関数は、名前が<code>Benchmark</code>で始まり、<code>*testing.B</code>を受け取ります。測りたい処理を、<code>b.N</code>回繰り返します。<code>b.N</code>は、テストの仕組みが決めます。</p>
+<div class="tw"><table>
+  <tr><th>列</th><th>意味</th></tr>
+  <tr><td><code>BenchmarkCountValidSlow-2</code></td><td>名前と、使ったPの数（<code>GOMAXPROCS</code>）</td></tr>
+  <tr><td>2列目の数</td><td>繰り返した回数（<code>b.N</code>）</td></tr>
+  <tr><td><code>ns/op</code></td><td>1回あたりの時間。ナノ秒</td></tr>
+  <tr><td><code>B/op</code></td><td>1回あたりにヒープへ確保したバイト数。<code>-benchmem</code>で表示</td></tr>
+  <tr><td><code>allocs/op</code></td><td>1回あたりの確保の回数。<code>-benchmem</code>で表示</td></tr>
+</table></div>
+<p>この例では、正規表現を使い回すだけで、時間が10分の1以下になり、確保がなくなっています。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>ベンチマークを書くときの注意が3つあります。</p>
+<ol>
+  <li>結果を使わない呼び出しは、コンパイラが消してしまうことがあります。戻り値を、パッケージ変数（上の<code>sink</code>）に代入しておきます。</li>
+  <li>データの準備が重いときは、ループの前に済ませ、<code>b.ResetTimer()</code>を呼んで計測をやり直します。</li>
+  <li>1回の結果で判断しません。<code>-count=10</code>で繰り返し、ばらつきを見ます。2つの結果の差が偶然でないかは、Goチームが配布している<code>benchstat</code>で確かめられます。</li>
+</ol>
+</aside>
+<aside class="note"><span class="nt">メモ</span><p>Go 1.24で、ループを<code>for b.Loop() { ... }</code>と書く形が加わりました。準備の時間が自動で除かれ、結果を使わない呼び出しも消されにくくなります。1.24以降だけを対象にするなら、こちらが勧められています。この教材は、古いバージョンのコードを読むときにも通じる<code>b.N</code>の形で統一しました。</p></aside>
+
+<h2 id="ch10-prof"><span class="sec">10.8</span>プロファイル</h2>
+<p>ベンチマークは「どれだけ遅いか」を教えてくれますが、「どこが遅いか」は教えてくれません。それを調べるのがプロファイルです。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>プロファイル</dfn>は、プログラムの実行中に、一定の間隔で「いまどの関数を実行しているか」や「どこで確保が起きたか」を記録したもの。集計すると、時間や確保がどの関数に集中しているかがわかる。</p>
+</aside>
+{{fig pprof-flow|計測、原因の特定、修正、再計測の順に進める。推測で直さない。}}
+<h3>CPUプロファイル</h3>
+<p>遅いほうの関数について、CPUプロファイルを取ります。<code>-cpuprofile</code>を付けてベンチマークを実行し、できたファイルを<code>go tool pprof</code>で集計します。</p>
+{{term ch10/prof_cpu.term}}
+<div class="tw"><table>
+  <tr><th>列</th><th>意味</th></tr>
+  <tr><td><code>flat</code></td><td>その関数自身の中で使った時間</td></tr>
+  <tr><td><code>cum</code></td><td>その関数と、そこから呼ばれた関数すべての合計</td></tr>
+</table></div>
+<p><code>-cum</code>は、<code>cum</code>の大きい順に並べる指定です。上から読むと、<code>CountValidSlow</code>の時間の大部分が、<code>regexp.MustCompile</code>とその先で使われていることがわかります。文字列を照合している時間ではなく、正規表現を組み立てている時間です。</p>
+<h3>メモリのプロファイル</h3>
+<p>確保についても、同じ手順で調べられます。</p>
+{{term ch10/prof_mem.term}}
+<p><code>-sample_index=alloc_space</code>は、開始からの確保の合計を見る指定です。確保のほぼすべてが、<code>regexp.MustCompile</code>の先で起きています。第8章で見たとおり、確保が多ければGCも多く走ります。CPUプロファイルに<code>runtime.mallocgc</code>が出ていたのは、このためです。</p>
+<p>2つのプロファイルが、同じ1行を指しました。ループの中の<code>regexp.MustCompile</code>です。これを外に出したのが<code>CountValidFast</code>で、効果は前の節のベンチマークのとおりです。</p>
+<h3>動いているサーバーを調べる</h3>
+<p>本番のサーバーでは、<code>net/http/pprof</code>パッケージを使います。importすると、プロファイルを取得するためのHandlerが<code>/debug/pprof/</code>以下に登録されます。<code>go tool pprof</code>にそのURLを渡せば、動いているプロセスから直接プロファイルを取れます。</p>
+<div class="tw"><table>
+  <tr><th>知りたいこと</th><th>見るもの</th></tr>
+  <tr><td>CPUをどこで使っているか</td><td>CPUプロファイル（<code>profile</code>）</td></tr>
+  <tr><td>何がメモリをつかんでいるか</td><td>ヒーププロファイルの<code>inuse_space</code></td></tr>
+  <tr><td>どこで確保が多いか</td><td>ヒーププロファイルの<code>alloc_space</code></td></tr>
+  <tr><td>goroutineが増え続けていないか、どこで待っているか</td><td>goroutineプロファイル</td></tr>
+  <tr><td>鍵の奪い合いで待たされていないか</td><td>mutexプロファイル、blockプロファイル</td></tr>
+  <tr><td>応答が遅い瞬間に、何が起きていたか</td><td>実行トレース（<code>go tool trace</code>）</td></tr>
+</table></div>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p><code>/debug/pprof/</code>は、内部の情報をそのまま見せます。外部に公開するポートには載せません。管理用の別のポートで待ち受けるか、認証をかけます。</p>
+</aside>
+
+<h2 id="ch10-ex"><span class="sec">10.9</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>ケースを足す</h3>
+  <p><code>Parse</code>のテーブルに、次の入力のケースを足すとします。それぞれ、期待する結果は何ですか。実装を読んで答えてください。①<code>"1,2,3"</code>　②<code>"１２００"</code>（全角の数字）　③<code>"+5"</code></p>
+  <details><summary>解答</summary>
+  <p>①は123です。実装は、カンマをすべて取り除いてから数に直すので、位置がおかしくても通ります。これを受け入れるかどうかは、仕様の問題です。受け入れないなら、実装を直し、エラーを期待するケースを足します。</p>
+  <p>②はエラーです。<code>strconv.ParseInt</code>は、全角の数字を数として扱いません。</p>
+  <p>③は5です。<code>ParseInt</code>は、先頭の<code>+</code>を受け付けます。</p>
+  <p>テーブルにケースを足す作業は、「この入力は、どうなるべきか」を1つずつ決める作業でもあります。実装を読んで初めてわかる動きは、仕様として表に残しておきます。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>テストしやすい形に直す</h3>
+  <p>次の関数は、テストしにくい形をしています。理由を2つ挙げ、どう直すかを説明してください。</p>
+  {{code ch10/exbad/campaign.go|campaign.go}}
+  <details><summary>解答の例</summary>
+  <p>1つ目は、関数の中でDBにつないでいることです。テストのたびに本物のDBが要ります。2つ目は、<code>time.Now()</code>を直接呼んでいることです。結果が、実行した時刻で変わります。加えて、エラーをすべて捨てているので、失敗しても<code>false</code>が返るだけで、原因がわかりません。</p>
+  <p>10.4節の形に直します。終了時刻を取得するメソッドを持つinterfaceと、現在時刻を返す関数を、structのフィールドで受け取ります。DBへの接続は、<code>main</code>で1回だけ行って渡します。戻り値は<code>(bool, error)</code>にして、エラーを呼び出し元へ返します。テストでは、決まった時刻を返すフェイクを渡し、「終了の1秒前」「ちょうど」「1秒後」を確かめます。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>プロファイルを読む</h3>
+  <p>あるAPIのCPUプロファイルで、<code>runtime.mallocgc</code>と<code>runtime.gcBgMarkWorker</code>の<code>cum</code>が、合わせて全体の40%を占めていました。何が起きていると考えられますか。次に何を調べますか。</p>
+  <details><summary>解答の例</summary>
+  <p><code>mallocgc</code>はヒープへの確保、<code>gcBgMarkWorker</code>はGCのマークです。CPUの4割が、確保とその後始末に使われています。処理そのものより、短命な値を大量に作っていることが重さの原因だと考えられます。</p>
+  <p>次に、ヒーププロファイルの<code>alloc_space</code>を見て、確保の多い関数を特定します。見つかったら、第8章の方法を当てはめます。大きさを先に決める、バッファを使い回す、ループの中で作っているものを外に出す、です。直したら、ベンチマークの<code>B/op</code>と<code>allocs/op</code>で、減ったことを確かめます。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li>テストは<code>_test.go</code>に、<code>TestXxx(t *testing.T)</code>の形で書く。比べるのは普通の<code>if</code>、伝えるのは<code>t.Errorf</code>。</li>
+  <li>入力と期待値を表にし、<code>t.Run</code>で1行ずつ確かめる。</li>
+  <li>Handlerは、<code>httptest</code>でサーバーを立てずにテストできる。</li>
+  <li>依存はinterfaceで受け取り、テストでは小さなフェイクに差し替える。現在時刻も差し替えられるようにする。</li>
+  <li><code>go test -race</code>を常に回す。<code>-cover</code>は、抜けている場所を見つけるために使う。</li>
+  <li>ベンチマークは<code>ns/op</code>、<code>B/op</code>、<code>allocs/op</code>を読む。</li>
+  <li>遅い場所は、プロファイルの<code>cum</code>から特定する。直したら、もう一度測る。</li>
+</ul></div>

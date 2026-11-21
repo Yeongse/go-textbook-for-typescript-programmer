@@ -1,0 +1,223 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第8章</span></div>
+  <h1>メモリとランタイムのしくみ</h1>
+  <p class="lead">第2章で、スタックとヒープ、GCの基本を見た。この章ではその続きとして、GCが1周するあいだに何が起きているか、頻度が何で決まるかを追う。そのうえで、<mark>書き方を変えるとGCの仕事がどれだけ減るか</mark>を実測する。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li>値がヒープに置かれる主な原因を挙げられる</li>
+    <li>GCの1周の流れと、プログラムが止まる場面を説明できる</li>
+    <li><code>gctrace</code>の出力を読める</li>
+    <li><code>GOGC</code>と<code>GOMEMLIMIT</code>の働きを説明し、設定を選べる</li>
+    <li>確保とポインタを減らす書き方を使える</li>
+    <li>メモリが減らない原因の典型を見分けられる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch08-map"><span class="sec">8.1</span>メモリの全体像</h2>
+{{fig mem-map|Goのプログラムが使うメモリ。スタックはgoroutineごとに1つ、ヒープは全体で1つ。}}
+<p>第2章と第7章で見たことを、1枚にまとめます。</p>
+<ol>
+  <li>スタックは、goroutineごとに1つあります。関数の中の変数が置かれ、関数を抜けると場所がそのまま空きます。片づけにGCは関わりません。</li>
+  <li>ヒープは、プログラム全体で1つです。関数を抜けたあとも使われる値が置かれます。不要になった値は、GCが見つけて回収します。</li>
+</ol>
+<p>つまり、<mark>GCの仕事の量は、ヒープにどれだけ値を置くかで決まります</mark>。この章の後半で見る工夫は、どれも「ヒープに置く回数を減らす」か「GCがたどる量を減らす」のどちらかです。</p>
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>ヒープの確保は、空いている場所を毎回探すわけではありません。ランタイムは、ヒープを大きさごとの棚に分けています。8バイト用、16バイト用、32バイト用、と数十種類の棚があり、確保のときは、求められた大きさが入るいちばん小さい棚から、空きを1つ渡します。</p>
+<p>棚は、Pごとに手元に取り置きされています。第7章で見たとおり、Pは同時に1つのgoroutineしか動かさないので、手元の棚から取るぶんには鍵が要りません。32KBを超える大きな値は、棚を使わず、ヒープから直接確保されます。</p>
+<p>これは実装の詳細で、バージョンによって変わります。</p>
+<p class="src">出典：<a href="https://go.dev/src/runtime/malloc.go">runtime/malloc.go</a></p>
+</aside>
+{{fig size-class|ヒープは大きさごとの棚に分かれている。確保は、合う大きさの棚から空きを1つ取るだけで済む。}}
+
+<h2 id="ch08-escape"><span class="sec">8.2</span>どの値がヒープへ行くか</h2>
+<p>値をスタックに置くかヒープに置くかは、コンパイラが決めます。第2章で、この判断をエスケープ解析と呼びました。ここでは、ヒープ行きになる典型的な原因を並べて確かめます。</p>
+{{code ch08/escape/main.go|main.go}}
+{{term ch08/escape.term}}
+<div class="tw"><table>
+  <tr><th>関数</th><th>コンパイラの判断</th><th>理由</th></tr>
+  <tr><td><code>byValue</code></td><td>何も出ない。スタック</td><td>値をコピーして返すので、もとの変数は関数の中で役目を終える</td></tr>
+  <tr><td><code>byPointer</code></td><td><code>moved to heap: p</code></td><td>関数を抜けたあとも、返したポインタから使われる</td></tr>
+  <tr><td><code>toInterface</code></td><td><code>p escapes to heap</code></td><td>interfaceに入れて、別の関数に渡している。受け取った先でどう使われるか、コンパイラは追いきれない</td></tr>
+  <tr><td><code>counter</code></td><td><code>moved to heap: n</code></td><td>返したクロージャが、変数をつかんだまま生き続ける</td></tr>
+  <tr><td><code>dynamic</code></td><td><code>escapes to heap</code></td><td>大きさが実行時に決まるので、スタックに場所を取っておけない</td></tr>
+  <tr><td><code>fixed</code></td><td><code>does not escape</code></td><td>大きさが決まっていて、外にも出ていかない。<code>make</code>で作ってもスタックに置かれる</td></tr>
+</table></div>
+<p><code>make</code>や<code>&amp;</code>を使ったかどうかでは決まりません。決め手は、「その値が、関数を抜けたあとも使われうるか」と「大きさがコンパイル時にわかるか」です。</p>
+<aside class="note"><span class="nt">メモ</span><p>エスケープ解析の結果は、コンパイラのバージョンで変わります。新しいバージョンほど、スタックに置ける場合が増える傾向にあります。たとえばGo 1.26では、sliceの中身をスタックに置ける場面が広がりました。上の出力は、検証環境のGo 1.24のものです。</p></aside>
+
+<h2 id="ch08-cycle"><span class="sec">8.3</span>GCの1周</h2>
+<p>第2章で、GCは「根からたどれる値に印を付け、印のない値を回収する」と述べました。用語を定義し直してから、1周の流れを追います。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>根</dfn>は、確実に使われているとわかっているポインタ。ローカル変数とパッケージ変数がこれにあたる。</p>
+<p><dfn>生きている値</dfn>は、根からポインタをたどって到達できる値。到達できない値は、二度と使われることがないので、回収してよい。</p>
+<p><dfn>マーク</dfn>は、根からたどって、生きている値に印を付ける段階。<dfn>スイープ</dfn>は、印のない場所を、次の確保に使えるようにする段階。</p>
+<p class="src">出典：<a href="https://go.dev/doc/gc-guide">A Guide to the Go Garbage Collector</a></p>
+</aside>
+{{fig tricolor|マークは、たどり終えた値、これからたどる値、まだ見つかっていない値の3つに分けて進む。}}
+<p>マークは、値を3つの状態に分けて進みます。最初は、根から直接指されている値だけが「これからたどる」です。そこから1つ取り出し、その値が指している先を「これからたどる」に加え、自分は「たどり終えた」になります。「これからたどる」が空になれば、マークは終わりです。</p>
+
+<h3>プログラムを止めずに進める</h3>
+{{fig gc-cycle|GCの1周。プログラム全体が止まるのは、マークの前後のごく短い時間だけ。}}
+<p>GoのGCは、マークの大部分を、プログラムを動かしたまま進めます。全体を止めるのは、マークを始める準備と、終わりの締めの2回だけです。生きているデータを大きくして、確かめます。</p>
+{{run ch08/pause.go}}
+<p>100MBを超えるデータをたどるのに、GC全体では数十ミリ秒から百数十ミリ秒かかります。しかし、プログラム全体を止めた時間は、1ミリ秒に届きません。</p>
+<p>止めずに進めるかわりに、マークのあいだは別のコストを払います。</p>
+<ol>
+  <li>マーク中、GCはCPUのおよそ25%を使います。そのぶん、プログラムが使えるCPUが減ります。</li>
+  <li>確保のペースが速すぎてGCが追いつかないとき、確保しようとしたgoroutine自身が、マークを手伝わされます。</li>
+  <li>マーク中にポインタを書き換えると、GCに知らせるための追加の処理が走ります。たどり終えた値の先に、まだ見つかっていない値をつなぎ替えても、見落とさないようにするためです。</li>
+</ol>
+<p>このため、応答時間を気にするサービスでは、「1回の停止の長さ」よりも「GCが走る頻度」のほうが効いてきます。頻度を下げる方法は、8.5節以降で扱います。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>Node.jsが使うV8のGCは、できたばかりの値と長く生きている値を別の領域に分け、生き残った値を移動して詰め直します。GoのGCは、新旧で領域を分けず、値を移動しません。一度確保した値のアドレスは、回収されるまで変わりません。</p>
+<p>どちらが優れているという話ではなく、設計の選び方の違いです。Goは、スタックに置ける値を増やすことで、短命な値がそもそもヒープに来ないようにしています。</p>
+</aside>
+<aside class="note"><span class="nt">メモ</span><p>Go 1.26から、小さな値のマークを速くする新しいGC（Green Tea）が既定になりました。この章の数字は、検証環境のGo 1.24で測ったものです。用語と1周の流れ、次節以降の<code>GOGC</code>と<code>GOMEMLIMIT</code>の考え方は変わりません。</p></aside>
+
+<h2 id="ch08-trace"><span class="sec">8.4</span>GCの記録を読む</h2>
+<p>環境変数<code>GODEBUG=gctrace=1</code>を付けて実行すると、GCが1回走るたびに、記録が1行出ます。20MBを生かしたまま、すぐ不要になる値を作り続けるプログラムで試します。</p>
+{{code ch08/gctrace/main.go|main.go}}
+{{term ch08/gctrace.term}}
+<div class="tw"><table>
+  <tr><th>項目の形</th><th>意味</th></tr>
+  <tr><td><code>gc 9</code></td><td>9回目のGC</td></tr>
+  <tr><td><code>@…s</code></td><td>プログラムの開始からの経過時間（秒）</td></tr>
+  <tr><td><code>…%</code></td><td>開始からの時間のうち、GCに使った割合</td></tr>
+  <tr><td><code>a+b+c ms clock</code></td><td>止めて行う準備、動かしたまま進めるマーク、止めて行う締め、それぞれの時間</td></tr>
+  <tr><td><code>x-&gt;y-&gt;z MB</code></td><td>GCを始めたときのヒープ、終えたときのヒープ、生き残った量</td></tr>
+  <tr><td><code>N MB goal</code></td><td>今回のGCが目安にしたヒープの大きさ</td></tr>
+  <tr><td><code>N P</code></td><td>Pの数</td></tr>
+</table></div>
+<p>生き残った量は20MBほど、目安は40MBほどです。ヒープが目安に近づくたびにGCが走り、20MBまで戻る。これを繰り返しています。目安がなぜ生き残りの2倍なのかは、次の節で説明します。</p>
+<p>本番で「GCが重いのでは」と疑ったときは、まずこの記録を見ます。GCの割合が数%なら、GCは問題ではありません。割合が高いなら、生き残りが大きいのか、確保のペースが速いのかを、矢印の数字から読み取ります。</p>
+
+<h2 id="ch08-pace"><span class="sec">8.5</span>GCの頻度を決めるもの</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>GOGC</dfn>は、GCの頻度を決める設定。次のGCまでに新しく使えるヒープの量を、「（生き残った量＋根の大きさ）× GOGC ÷ 100」とする。既定値は100。</p>
+<p><dfn>GOMEMLIMIT</dfn>は、ランタイムが使うメモリ全体の上限。上限に近づくと、GOGCから決まる目安より早くGCを走らせる。</p>
+<p class="src">出典：<a href="https://go.dev/doc/gc-guide">A Guide to the Go Garbage Collector</a></p>
+</aside>
+{{fig heap-target|次のGCが始まるヒープの大きさは、生き残った量とGOGCで決まる。メモリ上限に近づくと、上限が優先される。}}
+<p>既定の100では、生き残った量と同じだけ新しく確保したところで、次のGCが走ります。前の節で、目安が生き残りの2倍だったのはこのためです。<code>GOGC</code>を2倍にすると、GCの回数はおよそ半分になり、そのぶんメモリを多く使います。</p>
+<p>50MBを生かしたまま、合計2GBぶんの短命な値を作るプログラムで、設定を変えて比べます。</p>
+{{code ch08/memlimit/main.go|main.go}}
+{{term ch08/memlimit.term}}
+<ol>
+  <li>既定では、数十回のGCが走り、メモリは100MB前後です。</li>
+  <li><code>GOGC=200</code>にすると、回数がおよそ半分になり、メモリが増えます。</li>
+  <li><code>GOGC=off</code>でGOGCによるGCを止め、上限だけを400MiBにすると、上限に近づいたときだけGCが走ります。回数は数回です。</li>
+  <li>上限を80MiBまで絞ると、メモリはその中に収まりますが、GCの回数は既定の倍ほどに増えます。</li>
+</ol>
+<p>GCの設定は、<mark>メモリとCPUのどちらを使うかの交換</mark>です。両方を同時に減らす設定はありません。両方を減らしたければ、コードのほうで確保を減らします。</p>
+
+<h3>設定の選び方</h3>
+<div class="tw"><table>
+  <tr><th>状況</th><th>設定</th></tr>
+  <tr><td>とくに困っていない</td><td>既定のまま。触らない</td></tr>
+  <tr><td>コンテナで動かし、メモリの上限が決まっている</td><td><code>GOMEMLIMIT</code>を、コンテナの上限より5〜10%低く設定する。<code>GOGC</code>は既定のまま</td></tr>
+  <tr><td>メモリに余裕があり、GCのCPUを減らしたい</td><td><code>GOGC</code>を上げる。上げたぶんだけメモリを使う</td></tr>
+  <tr><td>生き残りが上限のすぐ近くまである</td><td>上限を下げても解決しない。GCが走り続けて遅くなるだけ。メモリを増やすか、使用量を減らす</td></tr>
+</table></div>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p><code>GOMEMLIMIT</code>は、メモリ不足で落ちるのを防ぐ道具ではありません。生き残りが上限に近いと、GCがほとんど何も回収できないまま走り続けます。ランタイムは、GCが使うCPUをおよそ50%までに抑え、それでも足りなければ上限を超えることを選びます。上限は「できるだけ守る」ものです。</p>
+</aside>
+<aside class="note"><span class="nt">メモ</span><p>CPUについても同じ注意があります。Go 1.24までは、コンテナにCPUの上限を付けても、<code>GOMAXPROCS</code>の既定値はホストのコア数のままでした。Go 1.25から、Linuxではコンテナの上限を見て既定値を決めるようになっています。1.24以前で動かすなら、<code>GOMAXPROCS</code>を自分で設定します。</p></aside>
+
+<h2 id="ch08-alloc"><span class="sec">8.6</span>確保を減らす</h2>
+<p>GCの仕事を減らすいちばんの方法は、ヒープへの確保を減らすことです。確保そのものにも時間がかかるので、二重に効きます。</p>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch08/allocbench/build.go|build.go}}
+{{term ch08/allocbench.term}}
+<p>前半の3つは、1000個の単語をつなぐ処理です。</p>
+<ol>
+  <li><code>+=</code>は、つなぐたびに新しい文字列を確保し、それまでの中身を写します。1000語で約1000回の確保、合計3MB以上です。</li>
+  <li><code>strings.Builder</code>は、内部のバッファを倍々に広げます。確保は十数回で済みます。</li>
+  <li><code>Grow</code>で必要な大きさを先に確保すると、確保は1回です。第3章で見た、sliceの容量を先に確保するのと同じ考え方です。</li>
+</ol>
+<p>後半の2つは、呼ばれるたびに4KBのバッファが要る処理です。<code>sync.Pool</code>で使い回すと、確保が0回になり、時間は数十分の1になっています。</p>
+</aside>
+{{fig pool-cycle|sync.Poolは、使い終わった値を預かり、次に必要な呼び出しへ渡す。}}
+<p><code>sync.Pool</code>は、リクエストのたびに作っては捨てる、大きめの作業用バッファに向いています。使うときの注意は3つです。</p>
+<ol>
+  <li><code>Get</code>で取り出した値には、前に使ったときの中身が残っている。使う前に<code>Reset</code>する。</li>
+  <li><code>Put</code>で戻したあとは、その値に触らない。ほかのgoroutineが使い始めているかもしれない。</li>
+  <li>poolの中身は、GCのときに捨てられることがある。なくなっては困るもの（DBの接続など）は入れない。</li>
+</ol>
+<p>どれも、計測して確保が問題だとわかった場所にだけ使います。<code>+=</code>で数個の文字列をつなぐ程度なら、読みやすさを優先して構いません。どこで確保が起きているかを調べる方法は、第10章で扱います。</p>
+
+<h2 id="ch08-ptr"><span class="sec">8.7</span>ポインタを減らす</h2>
+<p>GCのマークにかかる時間は、ヒープの大きさではなく、たどるポインタの量で決まります。同じ500万件のデータを、値のsliceとポインタのsliceで持ち、GC1回の時間を比べます。</p>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{run ch08/scan.go}}
+<p>データの量は同じですが、ポインタのsliceのほうが、GCに何倍もの時間がかかっています。</p>
+</aside>
+{{fig ptr-scan|GCは、ポインタを含まない領域の中身を見ない。ポインタのsliceは、要素の数だけたどる先がある。}}
+<p><code>Item</code>は整数2つだけのstructで、ポインタを含みません。ランタイムは、ポインタを含まない値を別扱いにしていて、GCはその中身を見ません。<code>[]Item</code>は、500万件あっても「印を付けて終わり」です。</p>
+<p><code>[]*Item</code>は、500万個のポインタと、500万個の小さな値でできています。GCは、すべてのポインタをたどり、たどった先の1つ1つに印を付けます。</p>
+<p>大量のデータを長く持つ場所（メモリ上のキャッシュ、索引）では、次の工夫が効きます。</p>
+<ol>
+  <li>要素はポインタではなく値で持つ。<code>[]*Item</code>より<code>[]Item</code>。</li>
+  <li>ほかの要素を指すときは、ポインタの代わりに、sliceの添字（整数）を使う。</li>
+  <li><code>string</code>や<code>[]byte</code>もポインタを含む。件数が多いなら、IDを整数にするなどして、フィールドからポインタを追い出す。</li>
+</ol>
+<p>これも実装に依存する工夫です。読みやすさを損なうので、計測して効果が見込める場所にだけ使います。</p>
+
+<h2 id="ch08-leak"><span class="sec">8.8</span>メモリが減らないとき</h2>
+<p>GCがあっても、メモリが増え続けることはあります。GCが回収するのは、根からたどれなくなった値だけです。<mark>どこかからたどれる限り、もう使わない値でも回収されません</mark>。</p>
+<h3>入れたまま消さない</h3>
+{{run ch08/growleak.go}}
+<p>パッケージ変数や、長く生きるstructが持つmapに、リクエストのたびに値を入れ、消す仕組みがない。いちばんよくある形です。キャッシュには、件数の上限か、有効期限を必ず付けます。</p>
+<h3>大きな値の一部だけをつかんでいる</h3>
+{{run ch08/substr.go}}
+<p>文字列やsliceの一部を切り出しても、指している先はもとの大きな領域です。8バイトしか使っていなくても、64MB全体が生き残ります。第3章のsliceで見たのと同じ現象です。小さな一部だけを長く持つときは、<code>strings.Clone</code>や<code>slices.Clone</code>で写します。</p>
+<div class="tw"><table>
+  <tr><th>形</th><th>原因</th><th>対策</th></tr>
+  <tr><td>mapやsliceが増え続ける</td><td>入れるだけで消さない</td><td>上限か期限を付ける</td></tr>
+  <tr><td>大きな値が丸ごと残る</td><td>一部を切り出して持ち続けている</td><td><code>Clone</code>で写す</td></tr>
+  <tr><td>goroutineが増え続ける</td><td>終わらないgoroutineが、スタックとその先の値をつかんでいる（7.8節）</td><td>終わり方を決めてから起動する</td></tr>
+  <tr><td>タイマーが残る</td><td><code>time.NewTicker</code>を止めていない</td><td><code>defer ticker.Stop()</code></td></tr>
+</table></div>
+<p>調べるときは、生き残った量の変化を見ます。<code>gctrace</code>の3つ目の数字（生き残った量）が、時間とともに増え続けているなら、どこかがつかんだままです。何がつかんでいるかは、第10章のヒーププロファイルで探します。</p>
+<aside class="note"><span class="nt">メモ</span><p>値が回収されるときに後始末をしたい、参照していても回収を妨げたくない、という場面のために、<code>runtime.AddCleanup</code>と<code>weak.Pointer</code>がGo 1.24で追加されました。どちらも低い層の道具で、ふつうのコードで直接使うことは勧められていません。ファイルや接続のような資源は、<code>Close</code>を明示的に呼んで片づけます。</p></aside>
+
+<h2 id="ch08-ex"><span class="sec">8.9</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>ヒープ行きを予想する</h3>
+  <p>次のコードで、ヒープに置かれる値はどれですか。予想してから、解答の出力と比べてください。</p>
+  {{code ch08/exescape/main.go|main.go}}
+  <details><summary>解答</summary>
+  {{term ch08/exescape.term}}
+  <p>ヒープに置かれるのは2つです。<code>newUser</code>の<code>u</code>は、ポインタを返すので<code>moved to heap</code>です。<code>names</code>の<code>make</code>は、作ったsliceを返すので<code>escapes to heap</code>です。</p>
+  <p><code>older</code>は値を受け取って値を返すので、スタックで済みます。<code>total</code>は<code>&amp;users[i]</code>でポインタを取っていますが、関数の外に出ていかないので、ヒープには行きません。<code>main</code>の<code>[]User{...}</code>も、<code>does not escape</code>です。ポインタを取ることと、ヒープに置かれることは別です。</p>
+  <p><code>leaking param</code>は、引数が戻り値などを通って関数の外へ出ていくことを示す行です。その引数自体がヒープに置かれるという意味ではありません。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>確保を減らす</h3>
+  <p>次の<code>FormatSlow</code>は、1000件を処理するのに3000回以上の確保をしています。結果を変えずに、確保を減らしてください。</p>
+  {{code ch08/exbench/row.go|row.go}}
+  <details><summary>解答と計測</summary>
+  {{term ch08/exbench.term}}
+  <p>直した点は3つです。結果のsliceは、件数がわかっているので先に確保します。<code>fmt.Sprintf</code>は、引数をinterfaceに入れるときと、書式を解釈して文字列を作るときに確保が起きるので、<code>strconv.AppendInt</code>と<code>append</code>でバイト列に直接書きます。作業用のバッファは、ループの外で1つ作って使い回します。</p>
+  <p>残った約1000回は、1件ごとの<code>string(buf)</code>です。結果として文字列を1000個返す以上、ここは減らせません。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>コンテナの設定を決める</h3>
+  <p>メモリの上限が512MiB、CPUの上限が2コアのコンテナで、GoのAPIサーバーを動かします。ふだんの生き残りは150MBほどです。<code>GOGC</code>、<code>GOMEMLIMIT</code>、<code>GOMAXPROCS</code>をどう設定しますか。</p>
+  <details><summary>解答の例</summary>
+  <p><code>GOMEMLIMIT</code>は、上限の1割ほど下の460MiB前後にします。ランタイムが数えていないメモリのぶんの余裕です。<code>GOGC</code>は既定の100のままにします。生き残りが150MBなら、目安は300MBほどで、上限まで余裕があります。ふだんはGOGCの目安でGCが走り、急に確保が増えたときだけ上限が効きます。</p>
+  <p><code>GOMAXPROCS</code>は、Go 1.25以降なら設定しなくても2になります。1.24以前では、ホストのコア数が使われるので、2を明示します。</p>
+  <p>生き残りが400MBを超えるような使い方に変わったら、この設定では足りません。GCが頻発して遅くなるので、コンテナのメモリを増やすか、8.8節の観点で持ちすぎを探します。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li>GCの仕事の量は、ヒープに置く値の量と、たどるポインタの量で決まる。</li>
+  <li>ヒープに置かれるのは、関数を抜けたあとも使われうる値と、大きさがコンパイル時にわからない値。</li>
+  <li>GCは、マークの大部分をプログラムと同時に進める。全体を止めるのは、マークの前後のごく短い時間。</li>
+  <li><code>GODEBUG=gctrace=1</code>で、GCの割合、ヒープの推移、目安が1行ずつ出る。</li>
+  <li><code>GOGC</code>は頻度、<code>GOMEMLIMIT</code>は上限を決める。どちらも、メモリとCPUの交換。</li>
+  <li>確保を減らすには、大きさを先に決める、バッファを使い回す。</li>
+  <li>大量のデータは、ポインタを含まない形で持つと、GCがたどらずに済む。</li>
+  <li>どこかからたどれる値は回収されない。mapの増え続け、切り出しの持ち続け、終わらないgoroutineを疑う。</li>
+</ul></div>

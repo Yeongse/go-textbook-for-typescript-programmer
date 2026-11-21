@@ -1,0 +1,4 @@
+#cwd ch10/amount
+go test -cover
+go test -coverprofile=cover.out > /dev/null
+go tool cover -func=cover.out

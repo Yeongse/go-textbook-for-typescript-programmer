@@ -1,0 +1,3 @@
+#cwd ch11/ledger
+go build -o ledgerd ./cmd/ledgerd
+sh demo.sh

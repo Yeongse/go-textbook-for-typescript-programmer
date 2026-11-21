@@ -1,0 +1,6 @@
+#cwd ch08/memlimit
+go build -o app .
+./app
+GOGC=200 ./app
+GOGC=off GOMEMLIMIT=400MiB ./app
+GOMEMLIMIT=80MiB ./app

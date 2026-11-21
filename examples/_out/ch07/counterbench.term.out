@@ -1,0 +1,10 @@
+$ go test -bench . -cpu 2
+goos: linux
+goarch: amd64
+pkg: example.com/counterbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkMutex-2     	53551274	        23.99 ns/op
+BenchmarkAtomic-2    	41977780	        25.42 ns/op
+BenchmarkChannel-2   	30781154	        43.44 ns/op
+PASS
+ok  	example.com/counterbench	3.793s

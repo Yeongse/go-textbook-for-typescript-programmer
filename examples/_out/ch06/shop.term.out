@@ -1,0 +1,7 @@
+$ find . -type f | sort
+./cmd/api/main.go
+./go.mod
+./order/internal/tax/tax.go
+./order/order.go
+$ go run ./cmd/api
+1100

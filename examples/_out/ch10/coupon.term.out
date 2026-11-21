@@ -1,0 +1,13 @@
+$ go test -v
+=== RUN   TestRedeem
+=== RUN   TestRedeem/期限の前
+=== RUN   TestRedeem/期限ちょうど
+=== RUN   TestRedeem/期限の後
+=== RUN   TestRedeem/存在しない
+--- PASS: TestRedeem (0.00s)
+    --- PASS: TestRedeem/期限の前 (0.00s)
+    --- PASS: TestRedeem/期限ちょうど (0.00s)
+    --- PASS: TestRedeem/期限の後 (0.00s)
+    --- PASS: TestRedeem/存在しない (0.00s)
+PASS
+ok  	example.com/coupon	0.002s

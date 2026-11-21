@@ -1,0 +1,7 @@
+$ go test -v ./greet
+=== RUN   TestHello
+--- PASS: TestHello (0.00s)
+=== RUN   TestBye
+--- PASS: TestBye (0.00s)
+PASS
+ok  	example.com/hello/greet	(cached)

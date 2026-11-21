@@ -1,0 +1,10 @@
+$ go test -cover
+PASS
+coverage: 94.1% of statements
+ok  	example.com/amount	0.004s
+$ go test -coverprofile=cover.out > /dev/null
+$ go tool cover -func=cover.out
+example.com/amount/amount.go:14:	Parse		100.0%
+example.com/amount/amount.go:30:	Format		100.0%
+example.com/amount/amount.go:43:	Tax		0.0%
+total:					(statements)	94.1%

@@ -1,0 +1,3 @@
+#cwd ch10/prof
+go test -bench Slow -memprofile mem.out > /dev/null
+go tool pprof -sample_index=alloc_space -top -cum -nodecount=8 prof.test mem.out 2>/dev/null | sed -n "5,14p"

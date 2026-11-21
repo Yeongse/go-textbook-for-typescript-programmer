@@ -1,0 +1,11 @@
+$ find . -type f | sort
+./go.mod
+./greet/greet.go
+./greet/greet_test.go
+./main.go
+$ go run .
+Hello, Gopher!
+$ go vet ./...
+$ go test ./...
+?   	example.com/hello	[no test files]
+ok  	example.com/hello/greet	(cached)

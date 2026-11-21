@@ -1,0 +1,3 @@
+nameの指定あり: false
+priceの指定あり: true 0
+json: unknown field "prise"

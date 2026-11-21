@@ -1,0 +1,2 @@
+#cwd ch08/exbench
+go test -bench . -benchmem

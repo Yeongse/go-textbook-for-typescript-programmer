@@ -1,0 +1,7 @@
+$ go test -race ./...
+?   	example.com/ledger/cmd/ledgerd	[no test files]
+?   	example.com/ledger/internal/fakedb	[no test files]
+ok  	example.com/ledger/internal/httpapi	(cached)
+ok  	example.com/ledger/internal/ledger	(cached)
+?   	example.com/ledger/internal/memstore	[no test files]
+?   	example.com/ledger/internal/sqlstore	[no test files]

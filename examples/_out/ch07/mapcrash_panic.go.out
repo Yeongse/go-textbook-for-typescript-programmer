@@ -1,0 +1,2 @@
+fatal error: concurrent map writes
+（以下、スタックトレースが続く）

@@ -1,0 +1,2 @@
+#cwd ch12/visitbench
+go test -bench . -benchmem

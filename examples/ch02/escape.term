@@ -1,0 +1,2 @@
+#cwd ch02/escape
+go build -gcflags='-m -l' .

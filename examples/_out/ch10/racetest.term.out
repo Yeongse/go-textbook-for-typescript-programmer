@@ -1,0 +1,15 @@
+$ go test
+PASS
+ok  	example.com/racetest	0.002s
+$ go test -race 2>&1 | sed -n "1,7p;/^--- FAIL/,\$p"
+==================
+WARNING: DATA RACE
+Read at 0x00c000014660 by goroutine 9:
+  runtime.mapaccess1_faststr()
+      /usr/local/go1.24.7/src/internal/runtime/maps/runtime_faststr_swiss.go:103 +0x0
+  example.com/racetest.(*Hits).Add()
+      ~/gobook/racetest/hits.go:13 +0xc4
+--- FAIL: TestHitsConcurrent (0.00s)
+    testing.go:1490: race detected during execution of test
+FAIL
+FAIL	example.com/racetest	0.010s

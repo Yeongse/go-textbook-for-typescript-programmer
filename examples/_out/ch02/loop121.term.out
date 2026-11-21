@@ -1,0 +1,6 @@
+$ cat go.mod
+module example.com/loop
+
+go 1.21
+$ go run .
+3 3 3 

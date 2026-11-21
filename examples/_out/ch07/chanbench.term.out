@@ -1,0 +1,10 @@
+$ go test -bench .
+goos: linux
+goarch: amd64
+pkg: example.com/chanbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkSeq-2       	    2287	    535275 ns/op
+BenchmarkPerItem-2   	      19	  56631413 ns/op
+BenchmarkChunked-2   	    4378	    309551 ns/op
+PASS
+ok  	example.com/chanbench	3.811s

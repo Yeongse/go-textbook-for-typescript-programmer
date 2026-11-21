@@ -1,0 +1,162 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第5章</span></div>
+  <h1>エラー処理</h1>
+  <p class="lead">Goに例外はない。失敗は<mark>戻り値として返す、ふつうの値</mark>である。値なので、比べられ、包め、中身を調べられる。この章では、その値の作り方と見分け方、そして例外に似たpanicの位置づけを扱う。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li><code>error</code>がinterfaceであることを説明できる</li>
+    <li><code>%w</code>で文脈を足してエラーを包める</li>
+    <li><code>errors.Is</code>と<code>errors.As</code>でエラーを見分けられる</li>
+    <li>独自のエラー型を定義できる</li>
+    <li><code>panic</code>と<code>recover</code>を、使う場面を選んで使える</li>
+  </ul></div>
+</header>
+
+<h2 id="ch05-value"><span class="sec">5.1</span>エラーは値</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>error</dfn>は、言語に最初から用意されているinterface型。<code>Error() string</code>というメソッドを1つだけ持つ。<code>nil</code>の<code>error</code>は「エラーなし」を表す。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<p>第4章で見たinterfaceそのものです。<code>Error() string</code>を持つ型なら、どれでもエラーとして返せます。特別な構文や、エラー専用のクラス階層はありません。</p>
+<p>文字列を数値に変換する処理で、TypeScriptと比べます。</p>
+{{cmprun ch05/parse.ts ch05/parse.go}}
+<p>TypeScriptの<code>parseInt</code>は、失敗しても例外を投げず<code>NaN</code>を返します。確認を忘れると、<code>NaN</code>がそのまま先へ進みます。Goの<code>strconv.Atoi</code>は、結果とエラーの2つを返します。エラーを受け取った変数を使わなければコンパイルエラーになるので、<mark>失敗の可能性を見落としにくくなっています</mark>。</p>
+<p>エラーは値なので、変数に入れ、比べ、表示できます。</p>
+{{run ch05/errvalue.go}}
+<p><code>errors.New</code>は、メッセージを持つエラーの値を1つ作ります。<code>ErrEmpty</code>のようにパッケージの変数として用意しておくと、呼ぶ側が<code>==</code>で比べられます。名前を<code>Err</code>で始めるのが慣習です。</p>
+
+<h2 id="ch05-flow"><span class="sec">5.2</span>エラーの伝わり方</h2>
+<p>例外とエラー値では、失敗が呼び出し元へ伝わる経路が違います。</p>
+{{fig throw-vs-return|例外は途中の関数を飛び越えてcatchまで戻る。Goのエラーは戻り値として1段ずつ返る。}}
+<p>例外は、<code>throw</code>した場所から、<code>catch</code>のある関数まで一気に戻ります。途中の関数は、何も書かなくても素通りされます。Goのエラーは戻り値なので、途中の関数がそれぞれ受け取り、自分で上へ返します。</p>
+<p>5.1節の<code>parsePort</code>がその形です。<code>n, err := ...</code>で受け、<code>if err != nil</code>で確かめ、<code>return</code>で上へ返します。Goのコードには、この3行が何度も出てきます。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>例外は、関数の型に現れません。ある関数が何を投げるかは、中身を読むかドキュメントを信じるしかありません。Goでは、失敗する関数は戻り値の型に<code>error</code>が現れます。どの呼び出しが失敗しうるかが、コードの上で見えます。行数は増えますが、「この行で失敗したらどうなるか」を1行ずつ決めていくことになります。</p>
+</aside>
+
+<h2 id="ch05-wrap"><span class="sec">5.3</span>文脈を足して包む</h2>
+<p>エラーをそのまま上へ返すだけだと、いちばん上で見えるのは「ファイルがない」という事実だけです。どの処理の途中だったのかがわかりません。そこで、返すときに文脈を足します。</p>
+{{run ch05/wrap.go}}
+<p>1行目の出力は、外側から順に「サーバーの起動で、設定の読み込みで、ファイルを開こうとして、なかった」と読めます。<code>fmt.Errorf</code>の<code>%w</code>が、もとのエラーを中に持ったまま、新しいエラーを作っています。これを<strong>包む</strong>（ラップする）と呼びます。</p>
+{{fig error-chain|%wで包むたびに、エラーは前のエラーを中に持つ。errors.Isとerrors.Asは、この鎖を外側から順にたどる。}}
+<p>出力の4行目以降は、<code>errors.Unwrap</code>で1枚ずつはがした結果です。エラーが鎖のようにつながっているのがわかります。</p>
+<p>包んだエラーは、もとのエラーと<code>==</code>では等しくなりません。別の値だからです。鎖の中に目的のエラーがあるかは、<code>errors.Is</code>で調べます。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p><code>%w</code>の代わりに<code>%v</code>を使うと、表示は同じですが、もとのエラーとのつながりが切れます。</p>
+{{run ch05/wrap_v.go}}
+<p><code>%v</code>は、もとのエラーを文字列にして埋め込むだけです。呼ぶ側が<code>errors.Is</code>で見分けられるようにしたいなら、<code>%w</code>を使います。</p>
+</aside>
+<p>メッセージの書き方には慣習があります。小文字で始め、句点を付けず、「何をしようとしたか: 原因」の形にします。包むたびにコロンでつながるので、全体が1行で読めます。「failed to」のような言葉は、重ねると冗長になるので入れません。</p>
+
+<h2 id="ch05-is"><span class="sec">5.4</span>エラーを見分ける</h2>
+<p>呼ぶ側は、失敗の種類によって対応を変えたいことがあります。見つからなければ404、それ以外は500、といった場合です。見分ける方法は2つあります。</p>
+
+<h3>決まった値と比べる</h3>
+{{run ch05/sentinel.go}}
+<p><code>ErrNotFound</code>という値を用意しておき、<code>errors.Is</code>で鎖の中にあるかを調べます。途中で何回包まれていても見つかります。</p>
+
+<h3>型で取り出す</h3>
+<p>失敗の詳細を呼ぶ側に渡したいときは、独自のエラー型を定義します。TypeScriptで<code>Error</code>を継承したクラスを作るのにあたります。</p>
+{{cmprun ch05/custom.ts ch05/custom.go}}
+<p><code>errors.As</code>は、鎖の中から指定した型のエラーを探し、見つかれば変数に入れて<code>true</code>を返します。取り出したあとは、<code>ve.Field</code>のようにフィールドを読めます。<code>instanceof</code>と違い、包まれていても探し出せます。</p>
+<p>独自のエラー型は、ポインタレシーバで<code>Error</code>を定義し、<code>&amp;ValidationError{...}</code>とポインタで返すのが一般的です。このとき、第4章の「nilのinterface」の落とし穴に注意します。関数の戻り値の型は<code>error</code>にしてください。</p>
+
+<h3>複数のエラーをまとめる</h3>
+{{run ch05/join.go}}
+<p>入力の検証のように、問題をすべて集めてから返したいときは<code>errors.Join</code>を使います。まとめたあとも、<code>errors.Is</code>や<code>errors.As</code>で中の1つ1つを探せます。</p>
+
+<h3>使い分け</h3>
+<div class="tw"><table>
+  <tr><th>伝えたいこと</th><th>返す側</th><th>受ける側</th></tr>
+  <tr><td>失敗したことだけ</td><td><code>errors.New</code>、<code>fmt.Errorf</code></td><td><code>err != nil</code></td></tr>
+  <tr><td>特定の失敗であること</td><td><code>Err</code>で始まる変数を用意し、<code>%w</code>で包んで返す</td><td><code>errors.Is</code></td></tr>
+  <tr><td>失敗の詳細</td><td>独自のエラー型</td><td><code>errors.As</code></td></tr>
+  <tr><td>複数の失敗</td><td><code>errors.Join</code></td><td><code>errors.Is</code>、<code>errors.As</code></td></tr>
+</table></div>
+<p>公開した<code>Err</code>変数やエラー型は、パッケージのAPIの一部になります。あとから消すと、それを見分けている呼び出し側が壊れます。見分ける必要のある失敗だけを公開します。</p>
+
+<h2 id="ch05-once"><span class="sec">5.5</span>エラーは1回だけ処理する</h2>
+<p>エラーを受け取った関数にできることは、処理するか、上へ返すかのどちらかです。両方を行うと、同じ失敗が何度も記録されます。</p>
+{{run ch05/once.go}}
+<p>前半は、各層がログに書いてから上へ返しています。1つの失敗が3回記録され、しかもどれも文脈がありません。後半は、途中の層が文脈を足して返すだけで、<mark>いちばん上の層が1回だけ記録します</mark>。1行に、どの処理で何が起きたかがまとまっています。</p>
+<p>途中の関数は「包んで返す」、処理の入口にあたる関数は「記録して、利用者への応答に変える」。この役割分担を守ると、ログが読みやすくなります。</p>
+
+<h2 id="ch05-panic"><span class="sec">5.6</span>panicとrecover</h2>
+<p>Goにも、呼び出しの途中を飛び越えて戻る仕組みがあります。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>panic</dfn>は、いまの関数の通常の実行を打ち切り、<code>defer</code>した関数を実行しながら、呼び出し元へ順にさかのぼっていく動き。どこでも止められなければ、プログラムは終了する。</p>
+<p><dfn>recover</dfn>は、panicを止める組み込み関数。<code>defer</code>した関数の中で直接呼んだときだけ働き、<code>panic</code>に渡された値を返す。panicが起きていないときは<code>nil</code>を返す。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+{{run ch05/crash_panic.go}}
+<p>panicが起きると、その関数の<code>defer</code>、呼び出し元の<code>defer</code>の順に実行され、最後にプログラムが終了します。nilのポインタの先を読む、sliceの範囲外を読む、nilのmapに書く、といった実行時の誤りも、同じpanicとして起きます。</p>
+{{fig panic-flow|panicが起きると、deferを実行しながら呼び出し元へさかのぼる。途中でrecoverすれば通常の実行に戻り、しなければプログラムが終了する。}}
+{{run ch05/recover.go}}
+<p><code>safeDiv</code>は、ゼロで割ったときのpanicを<code>recover</code>で受け止め、エラーに変えて返しています。戻り値に<code>err</code>という名前を付けているのは、<code>defer</code>した関数の中から戻り値を書き換えるためです。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>動きは<code>throw</code>と<code>catch</code>に似ていますが、使う場面が違います。Goでは、起こりうる失敗（入力が不正、ファイルがない、通信が切れた）は、すべて<code>error</code>で返します。panicを使うのは、プログラムの誤りでしか起きないはずの状態に限ります。ライブラリが、利用者に見える形でpanicを投げることは、ふつうありません。</p>
+</aside>
+<div class="tw"><table>
+  <tr><th>状況</th><th>使うもの</th></tr>
+  <tr><td>入力や外部の都合で起こりうる失敗</td><td><code>error</code>を返す</td></tr>
+  <tr><td>起動時に必須の設定が読めず、続ける意味がない</td><td><code>main</code>でエラーを表示して終了する。初期化の関数でpanicすることもある</td></tr>
+  <tr><td>「ここには来ないはず」という、コードの誤りの検出</td><td>panic</td></tr>
+  <tr><td>1件の処理の誤りで、サーバー全体を止めたくない</td><td>処理の入口で<code>recover</code>し、記録してその1件だけを失敗にする</td></tr>
+</table></div>
+<p>最後の行は、サーバーでよく使う形です。標準ライブラリのHTTPサーバーも、リクエストの処理中に起きたpanicを受け止め、サーバー全体が止まらないようにしています。</p>
+
+<h2 id="ch05-defer"><span class="sec">5.7</span>deferとエラー</h2>
+<p>ファイルを閉じる<code>Close</code>も、エラーを返します。書き込みは成功したのに、閉じるときに初めて失敗がわかる、ということが実際にあります。<code>defer f.Close()</code>と書くだけでは、そのエラーを捨ててしまいます。</p>
+{{run ch05/defer_close.go}}
+<p>戻り値に<code>err</code>と名前を付け、<code>defer</code>した関数の中で、<code>Close</code>のエラーを戻り値に入れています。<code>defer</code>した関数は、<code>return</code>が戻り値を決めたあと、呼び出し元へ戻る前に実行されます。そのため、ここで<code>err</code>を書き換えると、呼び出し元に届く値が変わります。</p>
+<p><code>err == nil</code>の条件を付けているのは、書き込みのエラーがすでにあるなら、そちらを優先して返すためです。</p>
+<aside class="note"><span class="nt">メモ</span><p>読み込み専用で開いたファイルなら、<code>defer f.Close()</code>と書いてエラーを捨てても、ふつうは問題になりません。書き込みのあとの<code>Close</code>は、データが実際に保存されたかに関わるので、確かめます。</p></aside>
+
+<h2 id="ch05-cost"><span class="sec">5.8</span>エラーのコスト</h2>
+<p>エラーは値なので、作るのにも時間とメモリがかかります。どのくらいかを計測します。</p>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch05/errbench/find.go|find.go}}
+{{term ch05/errbench.term}}
+<ol>
+  <li>失敗しない場合と、用意してある値をそのまま返す場合は、どちらも1ナノ秒ほどです。エラーを返す書き方そのものに、コストはほぼありません。</li>
+  <li><code>fmt.Errorf</code>で包むと、百倍以上の時間がかかり、確保も数回起きます。メッセージを組み立て、新しいエラーの値をヒープに作るからです。</li>
+  <li><code>panic</code>と<code>recover</code>の往復も、同じ桁の時間がかかります。</li>
+</ol>
+<p>包むコストは、1回あたり数百ナノ秒です。失敗がたまにしか起きない場所では、迷わず文脈を足します。調査のしやすさのほうが、はるかに価値があります。</p>
+<p>気にするのは、「見つからない」のような失敗が、正常な流れの一部として大量に起きる場所だけです。そこでは、用意した値をそのまま返すか、エラーではなく<code>(値, bool)</code>で結果を返す形にします。mapの<code>v, ok := m[key]</code>がその例です。</p>
+</aside>
+
+<h2 id="ch05-ex"><span class="sec">5.9</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>設定の読み込み</h3>
+  <p><code>key=value</code>の形の行が並んだ文字列を読み、mapにして返す関数<code>parse</code>を書いてください。形式がおかしい行があれば、何行目のどの内容が問題かがわかるエラーを返します。呼ぶ側が、形式の誤りであることを<code>errors.Is</code>で見分けられるようにしてください。</p>
+  <details><summary>解答</summary>
+  {{run ch05/ex_kv.go}}
+  <p><code>parseLine</code>が行の内容を、<code>parse</code>が行番号を、それぞれ自分の知っている文脈として足しています。2回包んでいますが、<code>errors.Is(err, ErrFormat)</code>は<code>true</code>になります。<code>strings.Cut</code>は、区切り文字の前後を返す関数で、区切り文字がなければ3つ目の戻り値が<code>false</code>になります。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>出金のエラーを見分ける</h3>
+  <p>口座からの出金メソッド<code>Withdraw</code>を書いてください。残高不足と、1回の上限額の超過を、呼ぶ側が見分けられるようにします。上限超過のときは、上限額を呼ぶ側が取り出せるようにしてください。</p>
+  <details><summary>解答</summary>
+  {{run ch05/ex_withdraw.go}}
+  <p>残高不足は、それ以上の情報が要らないので、決まった値<code>ErrInsufficient</code>にしました。上限超過は、上限額を渡したいので、フィールドを持つ型<code>LimitError</code>にしました。呼ぶ側は、前者を<code>errors.Is</code>、後者を<code>errors.As</code>で見分けています。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>panicをエラーに変える</h3>
+  <p>関数を受け取って実行し、その中でpanicが起きたらエラーとして返す関数<code>try</code>を書いてください。panicが起きなければ<code>nil</code>を返します。</p>
+  <details><summary>解答</summary>
+  {{run ch05/ex_try.go}}
+  <p><code>recover</code>は、<code>defer</code>した関数の中で直接呼びます。戻り値に名前を付けておき、その中で書き換えます。処理の入口で1件ずつの誤りを受け止める、5.6節の表の最後の形です。ただし、これで握りつぶしてよいのは、記録してその1件を失敗にする場合だけです。panicの原因は、コードの誤りとして直します。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li><code>error</code>は、<code>Error() string</code>を持つinterface。失敗は戻り値として返し、<code>if err != nil</code>で確かめる。</li>
+  <li>上へ返すときは、<code>fmt.Errorf</code>の<code>%w</code>で文脈を足して包む。<code>%v</code>だと、もとのエラーとのつながりが切れる。</li>
+  <li>決まった失敗は<code>errors.Is</code>、詳細を持つ失敗は<code>errors.As</code>で見分ける。<code>==</code>は、包まれていると使えない。</li>
+  <li>エラーは1回だけ処理する。途中の層は包んで返し、入口の層が記録する。</li>
+  <li>panicは、コードの誤りでしか起きないはずの状態に使う。起こりうる失敗は<code>error</code>で返す。</li>
+  <li><code>recover</code>は、<code>defer</code>した関数の中でだけ働く。書き込みのあとの<code>Close</code>のエラーは確かめる。</li>
+  <li>エラーを返すこと自体は速い。<code>fmt.Errorf</code>で包むと、1回あたり数百ナノ秒かかる。</li>
+</ul></div>

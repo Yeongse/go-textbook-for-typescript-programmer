@@ -1,0 +1,26 @@
+$ go build -o ledgerd ./cmd/ledgerd
+$ sh demo.sh
+① 口座を2つ作る
+{"id":"alice","balance":0}
+→ 201
+{"id":"bob","balance":0}
+→ 201
+② aliceに1000を入金する
+{"id":"dep-1","from":"external","to":"alice","amount":1000,"created_at":"2026-11-19T15:14:16.803065315Z"}
+→ 201
+③ aliceからbobへ300を送る
+{"id":"tr-1","from":"alice","to":"bob","amount":300,"created_at":"2026-11-19T15:14:16.808188935Z"}
+→ 201
+④ 同じキーで、もう一度送る
+{"id":"tr-1","from":"alice","to":"bob","amount":300,"created_at":"2026-11-19T15:14:16.808188935Z"}
+→ 201
+⑤ 残高より多く送ろうとする
+{"code":"insufficient_funds","message":"insufficient funds"}
+→ 422
+⑥ 残高と記録を見る
+{"id":"alice","balance":700}
+→ 200
+{"id":"bob","balance":300}
+→ 200
+[{"transfer_id":"dep-1","account":"alice","amount":1000},{"transfer_id":"tr-1","account":"alice","amount":-300}]
+→ 200

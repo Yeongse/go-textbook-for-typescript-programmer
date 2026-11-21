@@ -1,0 +1,5 @@
+$ cd app && go run .
+Hello, Gopher!
+$ cd app && go list -m all
+example.com/app
+example.com/lib v1.2.0 => ../lib

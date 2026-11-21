@@ -1,0 +1,215 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第12章</span></div>
+  <h1>Goでアルゴリズムを解く</h1>
+  <p class="lead">コーディング面接の問題を、Goで解く。解法そのものは言語によらないが、道具立ては違う。TypeScriptで慣れた書き方がGoではどうなるかを先に押さえ、そのあと、頻出の型を1つずつGoで書く。<mark>Goならではの落とし穴</mark>も、実際に踏んで確かめる。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li>配列、集合、文字列、並べ替えの操作を、Goで迷わず書ける</li>
+    <li>スタック、キュー、ヒープを、sliceと標準ライブラリで用意できる</li>
+    <li>連結リスト、木、グラフを、structとポインタで表せる</li>
+    <li>頻出の型（窓、二分探索、幅優先、動的計画法、バックトラック）をGoで書ける</li>
+    <li>sliceの共有による誤りを避けられる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch12-tools"><span class="sec">12.1</span>道具をそろえる</h2>
+<p>面接でよく使う操作を、TypeScriptと並べます。</p>
+<div class="tw"><table>
+  <tr><th>やりたいこと</th><th>TypeScript</th><th>Go</th></tr>
+  <tr><td>末尾に足す</td><td><code>a.push(x)</code></td><td><code>a = append(a, x)</code></td></tr>
+  <tr><td>末尾を取り出す</td><td><code>a.pop()</code></td><td><code>x := a[len(a)-1]; a = a[:len(a)-1]</code></td></tr>
+  <tr><td>先頭を取り出す</td><td><code>a.shift()</code></td><td><code>x := a[0]; a = a[1:]</code></td></tr>
+  <tr><td>昇順に並べる</td><td><code>a.sort((x, y) =&gt; x - y)</code></td><td><code>slices.Sort(a)</code></td></tr>
+  <tr><td>条件で並べる</td><td><code>a.sort((x, y) =&gt; ...)</code></td><td><code>slices.SortFunc(a, func(x, y T) int { ... })</code></td></tr>
+  <tr><td>含むか</td><td><code>a.includes(x)</code></td><td><code>slices.Contains(a, x)</code></td></tr>
+  <tr><td>集合</td><td><code>new Set&lt;number&gt;()</code></td><td><code>map[int]bool{}</code></td></tr>
+  <tr><td>対応表</td><td><code>new Map&lt;string, number&gt;()</code></td><td><code>map[string]int{}</code></td></tr>
+  <tr><td>数える</td><td><code>m.set(k, (m.get(k) ?? 0) + 1)</code></td><td><code>m[k]++</code></td></tr>
+  <tr><td>2次元の配列</td><td><code>Array.from({length: r}, () =&gt; Array(c).fill(0))</code></td><td>行ごとに<code>make</code>する</td></tr>
+  <tr><td>文字列を逆にする</td><td><code>[...s].reverse().join("")</code></td><td><code>[]byte</code>にして<code>slices.Reverse</code></td></tr>
+  <tr><td>整数の割り算</td><td><code>Math.floor(a / b)</code></td><td><code>a / b</code></td></tr>
+  <tr><td>最大の整数</td><td><code>Number.MAX_SAFE_INTEGER</code></td><td><code>math.MaxInt</code></td></tr>
+</table></div>
+{{run ch12/idioms.go}}
+<p>3つ、Goのほうが楽な点があります。mapにないキーはゼロ値になるので、数えるときは<code>m[k]++</code>だけで済みます。整数どうしの割り算は整数になるので、<code>Math.floor</code>が要りません。<code>min</code>と<code>max</code>は組み込みの関数です。</p>
+<p>逆に、気をつける点が2つあります。</p>
+<ol>
+  <li>文字列を添字で読むと、文字ではなくバイトが返ります。入力が英小文字だけと決まっている問題なら、バイトのまま扱って構いません。<code>s[i]-'a'</code>で、0から25の番号になります。日本語などを含むなら、第2章で見たとおり<code>[]rune</code>に直します。</li>
+  <li>文字列は書き換えられません。1文字ずつ変える問題では、最初に<code>[]byte(s)</code>で写し、最後に<code>string(b)</code>で戻します。</li>
+</ol>
+
+<h2 id="ch12-hash"><span class="sec">12.2</span>ハッシュで探す</h2>
+<p>最初の型は、「前に見たものをmapに覚えておく」です。足して<code>target</code>になる2つの数の位置を返す問題で、TypeScriptと並べます。</p>
+{{cmprun ch12/two_sum.ts ch12/two_sum.go}}
+<p>解き方は同じです。すべての組を試すとO(n²)ですが、「相手になる数を、すでに見たか」をmapで引けば、1回なぞるだけのO(n)になります。第3章で見た、<code>v, ok := m[k]</code>の形がそのまま使えます。</p>
+<p>もう1問、並べ替えると同じになる単語をまとめる問題です。</p>
+{{run ch12/anagram.go}}
+<p>Goならではの点は、mapのキーに<code>[26]int</code>という配列を使っていることです。第3章で見たとおり、配列は値なので、<code>==</code>で比べられ、mapのキーにできます。各文字の出現回数を数えた配列を、そのままキーにしています。TypeScriptでは、配列をキーにしても中身では比べられないので、文字列に直す手間が要ります。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>mapを<code>for range</code>で回す順序は、実行のたびに変わります。結果の順序が問われる問題では、mapをそのまま回して答えを作ってはいけません。上の例では、キーが最初に現れた順を、別のsliceに覚えています。キーを並べ替えてから回す方法もあります。</p>
+</aside>
+
+<h2 id="ch12-window"><span class="sec">12.3</span>窓を動かす</h2>
+<p>連続した範囲について何かを求める問題には、範囲の両端を動かす型が使えます。同じ文字を含まない、いちばん長い部分文字列の長さを求めます。</p>
+{{run ch12/window.go}}
+{{fig sliding-window|窓の右端を1つずつ進め、条件が崩れたら左端を進める。どちらの端も、後ろには戻らない。}}
+<p>各文字が最後に現れた位置を、mapに覚えています。右端の文字が窓の中にすでにあれば、左端をその次まで進めます。<code>i &gt;= left</code>の条件を忘れると、窓の外にある古い位置に引きずられて、左端が後ろに戻ってしまいます。</p>
+
+<h2 id="ch12-stack"><span class="sec">12.4</span>スタックとキュー</h2>
+<p>Goには、スタックやキューの型がありません。sliceで足ります。</p>
+{{run ch12/parens.go}}
+<div class="tw"><table>
+  <tr><th>操作</th><th>スタック（後から入れたものが先）</th><th>キュー（先に入れたものが先）</th></tr>
+  <tr><td>入れる</td><td><code>s = append(s, x)</code></td><td><code>q = append(q, x)</code></td></tr>
+  <tr><td>見る</td><td><code>s[len(s)-1]</code></td><td><code>q[0]</code></td></tr>
+  <tr><td>取り出す</td><td><code>s = s[:len(s)-1]</code></td><td><code>q = q[1:]</code></td></tr>
+  <tr><td>空か</td><td><code>len(s) == 0</code></td><td><code>len(q) == 0</code></td></tr>
+</table></div>
+<p>キューの<code>q = q[1:]</code>は、先頭を1つずらすだけなので速い操作です。ただし、第3章で見たとおり、ずらした前の部分は配列に残り続けます。面接の問題の大きさなら気にしなくて構いません。長く動き続けるプログラムでは、<code>container/list</code>や、輪のように使うバッファを選びます。</p>
+
+<h2 id="ch12-list"><span class="sec">12.5</span>連結リストと木</h2>
+<p>ノードは、structとポインタで表します。「次がない」は<code>nil</code>です。</p>
+{{run ch12/list.go}}
+{{fig linked-reverse|連結リストの反転は、矢印を1本ずつ逆向きにする。先のノードを見失わないよう、付け替える前に覚えておく。}}
+<p><code>prev, cur = cur, next</code>は、右辺を先に全部評価してから代入します。一時変数なしで、2つの変数を同時に進められます。</p>
+<p><code>fromSlice</code>で使っている「仮の先頭ノード」は、連結リストの定番です。先頭が空かどうかの場合分けが要らなくなります。</p>
+<h3>木</h3>
+{{run ch12/tree.go}}
+{{fig bfs-levels|幅優先は、キューを使って根に近い段から順に処理する。その段のノード数を先に数えておくと、段の切れ目がわかる。}}
+<p>深さ優先は再帰で書きます。最初に<code>nil</code>を確かめるのが、木の再帰の決まった形です。Goのgoroutineのスタックは、第7章で見たとおり必要に応じて伸びるので、深い再帰でもまず問題になりません。</p>
+<p>幅優先は、前の節のキューを使います。内側のループに入る前に<code>size := len(queue)</code>を取っておくのが要点です。ループの中でキューに足した子は、次の段として扱われます。</p>
+
+<h2 id="ch12-bsearch"><span class="sec">12.6</span>二分探索</h2>
+{{run ch12/bsearch.go}}
+{{fig binary-search|二分探索は、真ん中を見て、答えのない半分を捨てる。「loより左は条件を満たさない」を保ち続ける。}}
+<p>二分探索は、境界の扱いで間違えやすい型です。1つの形に決めて、毎回それを書くことを勧めます。上の形は、次の3点で決まっています。</p>
+<ol>
+  <li><code>hi</code>の初期値は<code>len(nums)</code>。「どの要素も条件を満たさない」ときの答えが、ここになる。</li>
+  <li>ループの条件は<code>lo &lt; hi</code>。終わったとき、<code>lo</code>と<code>hi</code>は同じ位置を指す。</li>
+  <li>条件を満たさないなら<code>lo = mid + 1</code>、満たすなら<code>hi = mid</code>。</li>
+</ol>
+<p><code>mid</code>を<code>lo + (hi-lo)/2</code>と書くのは、<code>(lo + hi) / 2</code>だと、足し算が整数の上限を超える場合があるからです。</p>
+<p>標準ライブラリにも用意があります。<code>slices.BinarySearch</code>は、位置と、見つかったかどうかを返します。<code>sort.Search</code>は、「ある値を境に、条件が偽から真に変わる」ものなら何にでも使えます。「条件を満たす最小の値を求めよ」という形の問題は、答えの候補を二分探索する、という型で解けることがよくあります。</p>
+
+<h2 id="ch12-heap"><span class="sec">12.7</span>ヒープ</h2>
+<p>「いちばん小さいもの（大きいもの）を、繰り返し取り出す」には、ヒープを使います。Goでは<code>container/heap</code>パッケージですが、使い方に癖があります。</p>
+{{run ch12/heap.go}}
+{{fig heap-array|ヒープは、親が子より小さい（または大きい）木を、1本のsliceで表したもの。先頭が常に最小になる。}}
+<p><code>container/heap</code>は、ヒープの型を提供しません。提供するのは、「5つのメソッドを持つ型を、ヒープとして操作する関数」です。使う側が、sliceに名前を付けた型を作り、<code>Len</code>、<code>Less</code>、<code>Swap</code>、<code>Push</code>、<code>Pop</code>を書きます。第4章のinterfaceの実例です。</p>
+<ol>
+  <li><code>Less</code>で順序を決める。<code>&lt;</code>なら最小が先頭、<code>&gt;</code>なら最大が先頭になる。</li>
+  <li><code>Push</code>と<code>Pop</code>は、sliceの長さを変えるので、ポインタレシーバにする。</li>
+  <li>自分で書いた<code>Push</code>と<code>Pop</code>を、直接呼ばない。<code>heap.Push(h, x)</code>、<code>heap.Pop(h)</code>を呼ぶ。こちらが、順序を保つ並べ替えをしてくれる。</li>
+</ol>
+<p>この5つのメソッドは、面接の前に、何も見ずに書けるようにしておきます。TypeScriptには標準のヒープがなく、自分で実装することになるので、ここはGoのほうが有利です。</p>
+<p>上位k個を求めるこの問題では、大きさkのヒープを保ち、あふれたら最小を捨てています。全体を並べ替えるとO(n log n)ですが、この方法ならO(n log k)です。</p>
+
+<h2 id="ch12-graph"><span class="sec">12.8</span>グラフとマス目</h2>
+<p>マス目の問題は、グラフの問題です。各マスが頂点で、上下左右の隣が辺です。つながった陸地のかたまりを数えます。</p>
+{{run ch12/islands.go}}
+<ol>
+  <li>4方向の移動は、<code>dirs</code>という配列にまとめ、ループで回します。同じコードを4回書かずに済みます。</li>
+  <li>マスの位置は、<code>[2]int</code>という配列で持っています。structを定義するより短く、値として比べることもできます。</li>
+  <li>訪れた印は、キューから取り出すときではなく、<mark>キューに入れるときに付けます</mark>。取り出すときに付けると、同じマスが何度もキューに入ります。</li>
+</ol>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+{{code ch12/visitbench/visit_test.go|visit_test.go}}
+{{term ch12/visitbench.term}}
+<p>訪れた印を、mapで持つ場合とsliceで持つ場合の比較です。100万個の印を付けるのに、mapは数百倍の時間がかかり、メモリも数十倍使っています。</p>
+<p>頂点に0からの通し番号を付けられるなら、<code>[]bool</code>を使います。マス目なら、<code>r*cols + c</code>が通し番号になります。上の<code>numIslands</code>のように、入力そのものを書き換えて印にできるなら、追加のメモリは要りません。ただし、入力を壊してよいかは、面接官に確かめます。</p>
+</aside>
+
+<h2 id="ch12-dp"><span class="sec">12.9</span>動的計画法</h2>
+<p>「大きい問題の答えが、小さい問題の答えから決まる」とき、小さいほうから順に解いて、表に書いていきます。決まった金額を作るのに必要な、硬貨の最小の枚数を求めます。</p>
+{{run ch12/coin.go}}
+{{fig dp-table|動的計画法は、小さい問題の答えを表に書き、それを使って大きい問題を解く。}}
+<p>書く前に、次の3つを言葉にします。面接では、これを口に出して説明します。</p>
+<ol>
+  <li>表の1マスが、何を表すか。ここでは「<code>dp[x]</code>は、金額xを作る最小の枚数」。</li>
+  <li>1マスを、どのマスから計算するか。「最後に使う硬貨をcとすると、<code>dp[x-c] + 1</code>。すべてのcで試して、最小を取る」。</li>
+  <li>最初から決まっているマスはどれか。「<code>dp[0]</code>は0」。</li>
+</ol>
+<p>「作れない」を表す値には、<code>math.MaxInt</code>ではなく、十分に大きいが足しても上限を超えない数を使っています。Goの整数は、上限を超えてもエラーにならず、負の数に回り込みます。<code>math.MaxInt</code>に1を足すと、そうなります。</p>
+
+<h2 id="ch12-back"><span class="sec">12.10</span>バックトラックとsliceの共有</h2>
+<p>すべての組み合わせを列挙する問題は、「選ぶ、進む、戻す」を再帰で繰り返して解きます。この型には、Goに特有の落とし穴があります。</p>
+{{run ch12/subsets_bug.go}}
+<p>4つから3つを選ぶ組み合わせは、<code>[1 2 3]</code>、<code>[1 2 4]</code>、<code>[1 3 4]</code>、<code>[2 3 4]</code>の4通りのはずです。件数は合っていますが、中身がすべて<code>[4 4 4]</code>になっています。</p>
+{{fig backtrack-alias|pathをそのまま結果に入れると、どの結果も同じ配列を指す。あとからの書き換えが、入れたはずの結果を変える。}}
+<p>原因は、第3章で見たsliceの仕組みです。sliceは、配列の一部を指すヘッダでした。<code>out = append(out, path)</code>が結果に入れているのは、そのヘッダです。4つの結果は、どれも<code>path</code>と同じ配列を指しています。再帰が進んで<code>path</code>の中身を書き換えるたびに、すでに入れた結果も一緒に変わります。</p>
+{{run ch12/subsets.go}}
+<p><code>slices.Clone(path)</code>で、その時点の中身を新しい配列に写してから入れます。<mark>あとで書き換えるsliceを、結果や別の場所に入れるときは、写す</mark>。Goでバックトラックを書くときの、いちばん大事な決まりです。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptでも、<code>out.push(path)</code>と書けば同じ誤りになり、<code>out.push([...path])</code>と写す必要があります。配列が参照で渡ることに慣れていれば、気づきやすい誤りです。</p>
+<p>Goで見落としやすいのは、<code>path = path[:len(path)-1]</code>で短くしたあとに<code>append</code>すると、新しい配列が作られるように見えて、実際は同じ配列の同じ場所に上書きされる点です。容量が残っている限り、<code>append</code>は配列を使い回します。</p>
+</aside>
+
+<h2 id="ch12-interview"><span class="sec">12.11</span>面接での進め方</h2>
+<p>解法を知っていることと、面接で書けることは別です。Goで受けるときの進め方をまとめます。</p>
+<ol>
+  <li>入力の範囲を確かめる。空の入力、要素が1つ、重複、負の数、文字の種類、大きさの上限。</li>
+  <li>手で小さな例を解き、方針を口に出す。計算量を先に言う。</li>
+  <li>関数の形を先に書く。引数と戻り値の型が決まると、中身が決まりやすい。</li>
+  <li>書き終えたら、小さな例を1行ずつ追う。境界（最初、最後、空）を重点的に見る。</li>
+  <li>時間とメモリの計算量を言い、改善の余地があれば触れる。</li>
+</ol>
+<p>Goで書くときに確かめる点を、表にします。</p>
+<div class="tw"><table>
+  <tr><th>確かめること</th><th>忘れるとどうなるか</th></tr>
+  <tr><td>あとで書き換えるsliceを、写してから結果に入れたか</td><td>結果が全部同じ中身になる</td></tr>
+  <tr><td>mapを回した順序に、答えが依存していないか</td><td>実行のたびに結果が変わる</td></tr>
+  <tr><td>2次元のsliceを、行ごとに<code>make</code>したか</td><td><code>nil</code>の行に書き込んでpanicする</td></tr>
+  <tr><td>文字列の添字がバイトであることを、前提にしてよい入力か</td><td>英数字以外で壊れる</td></tr>
+  <tr><td>空のsliceに<code>a[0]</code>や<code>a[len(a)-1]</code>でアクセスしていないか</td><td>panicする</td></tr>
+  <tr><td>足し算や掛け算が、整数の上限を超えないか</td><td>黙って負の数になる</td></tr>
+  <tr><td><code>nil</code>のmapに書き込んでいないか</td><td>panicする。<code>map[K]V{}</code>か<code>make</code>で作る</td></tr>
+</table></div>
+<p>計算量の目安も載せておきます。入力の大きさから、求められている解法の見当がつきます。</p>
+<div class="tw"><table>
+  <tr><th>入力の大きさ n</th><th>通る計算量</th><th>典型的な解法</th></tr>
+  <tr><td>20まで</td><td>O(2ⁿ)</td><td>すべての部分集合、バックトラック</td></tr>
+  <tr><td>数千まで</td><td>O(n²)</td><td>2重ループ、2次元の動的計画法</td></tr>
+  <tr><td>10万から100万</td><td>O(n log n)</td><td>並べ替え、ヒープ、二分探索</td></tr>
+  <tr><td>それ以上</td><td>O(n)、O(log n)</td><td>ハッシュ、窓、1回なぞる、二分探索</td></tr>
+</table></div>
+
+<h2 id="ch12-ex"><span class="sec">12.12</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>区間をまとめる</h3>
+  <p>開始と終了の組（区間）のsliceを受け取り、重なっている区間をまとめたsliceを返す関数を書いてください。<code>[1,3]</code>と<code>[2,6]</code>は<code>[1,6]</code>になります。端が接している<code>[1,4]</code>と<code>[4,5]</code>も、まとめます。</p>
+  <details><summary>解答</summary>
+  {{run ch12/ex_intervals.go}}
+  <p>開始の小さい順に並べると、重なる区間は必ず隣り合います。結果の最後の区間と比べ、重なれば伸ばし、重ならなければ足します。並べ替えがO(n log n)、そのあとはO(n)です。</p>
+  <p><code>last := &amp;out[len(out)-1]</code>とポインタを取っているのは、sliceの要素を直接書き換えるためです。<code>last := out[len(out)-1]</code>だとコピーになり、伸ばしても結果に反映されません。第3章で見た、値のコピーの決まりです。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>LRUキャッシュ</h3>
+  <p>容量が決まっていて、いっぱいのときは「いちばん長く使われていないもの」を追い出すキャッシュを書いてください。<code>Get</code>も<code>Put</code>もO(1)にします。</p>
+  <details><summary>解答</summary>
+  {{run ch12/ex_lru.go}}
+  {{fig lru-struct|LRUキャッシュは、mapと双方向リストを組み合わせる。mapで探し、リストで使った順を保つ。}}
+  <p>mapだけでは、使った順がわかりません。リストだけでは、探すのにO(n)かかります。mapの値を、リストの要素へのポインタにすることで、両方をO(1)にしています。</p>
+  <p>リストの要素にキーも入れているのは、追い出すときに、mapからも消す必要があるからです。<code>container/list</code>は、ジェネリクスより前からあるパッケージなので、値が<code>any</code>で、取り出すときに型アサーションが要ります。</p>
+  <p>この実装は、複数のgoroutineから同時に使うと壊れます。サーバーで使うなら、第7章の<code>Mutex</code>で守ります。<code>Get</code>もリストを書き換えるので、<code>RWMutex</code>の読み取りロックでは足りない点に注意します。面接で「並行に使うなら」と聞かれたときの答えになります。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>受ける順序を決める</h3>
+  <p>科目が0からn-1まであり、「aを受ける前にbを終えている必要がある」という条件がいくつか与えられます。すべての科目を受けられる順序を1つ返してください。条件が循環していて受けられないなら、<code>nil</code>を返します。</p>
+  <details><summary>解答</summary>
+  {{run ch12/ex_topo.go}}
+  <p>各科目について、まだ終えていない前提の数を数えておきます。前提が0の科目から受け始め、受けるたびに、その科目を前提にしていた科目の数を1つ減らします。0になった科目を、キューに足します。幅優先の変形です。</p>
+  <p>循環があると、循環の中の科目は前提が0にならず、キューに入りません。受けた科目の数がnに届かなければ、循環があったとわかります。頂点の数をV、条件の数をEとすると、計算量はO(V+E)です。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li>mapにないキーはゼロ値、整数の割り算は整数、<code>min</code>と<code>max</code>は組み込み。数える処理は<code>m[k]++</code>で書ける。</li>
+  <li>文字列の添字はバイト。書き換えるときは<code>[]byte</code>に写す。</li>
+  <li>スタックとキューはsliceで作る。ヒープは<code>container/heap</code>に5つのメソッドを渡す。</li>
+  <li>連結リストと木は、structとポインタ。「ない」は<code>nil</code>。</li>
+  <li>二分探索は、1つの形に決めて毎回同じに書く。</li>
+  <li>訪れた印は、キューに入れるときに付ける。通し番号があるなら、mapよりsliceを使う。</li>
+  <li>あとで書き換えるsliceは、写してから結果に入れる。</li>
+  <li>mapを回す順序に、答えを依存させない。</li>
+</ul></div>

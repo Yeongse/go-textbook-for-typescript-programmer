@@ -1,0 +1,2 @@
+#cwd ch03/prealloc
+go test -bench . -benchmem

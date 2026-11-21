@@ -1,0 +1,5 @@
+ログ: save に失敗: disk full
+ログ: handle に失敗: disk full
+ログ: リクエスト失敗: disk full
+---
+ログ: リクエスト失敗: handle order 42: disk full

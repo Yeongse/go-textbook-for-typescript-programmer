@@ -1,0 +1,9 @@
+$ go test -bench . -benchtime 2000x
+goos: linux
+goarch: amd64
+pkg: example.com/clientbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkShared-2        	    2000	     22883 ns/op
+BenchmarkNewEachTime-2   	    2000	     98470 ns/op
+PASS
+ok  	example.com/clientbench	0.252s

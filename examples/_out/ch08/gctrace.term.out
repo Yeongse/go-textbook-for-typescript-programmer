@@ -1,0 +1,4 @@
+$ go build -o app .
+$ GODEBUG=gctrace=1 ./app 2>&1 | sed -n "9,10p"
+gc 9 @0.020s 4%: 0.013+0.25+0.048 ms clock, 0.027+0.046/0.057/0+0.097 ms cpu, 39->39->20 MB, 41 MB goal, 0 MB stacks, 0 MB globals, 2 P
+gc 10 @0.022s 4%: 0.012+0.23+0.004 ms clock, 0.024+0.031/0.089/0+0.009 ms cpu, 40->41->21 MB, 41 MB goal, 0 MB stacks, 0 MB globals, 2 P

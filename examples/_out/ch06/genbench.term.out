@@ -1,0 +1,11 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/genbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkSumInts-2      	  377619	      3161 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSumGeneric-2   	  376168	      3077 ns/op	       0 B/op	       0 allocs/op
+BenchmarkSumAny-2       	  193981	      5946 ns/op	       0 B/op	       0 allocs/op
+BenchmarkBuildAny-2     	    7012	    163224 ns/op	  241793 B/op	    9745 allocs/op
+PASS
+ok  	example.com/genbench	4.807s

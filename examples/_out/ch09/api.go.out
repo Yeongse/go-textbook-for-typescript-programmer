@@ -1,0 +1,3 @@
+201 {"id":1,"name":"alice","age":30}
+400 {"error":"invalid json"}
+422 {"error":"name is required, age must be 0 or more"}

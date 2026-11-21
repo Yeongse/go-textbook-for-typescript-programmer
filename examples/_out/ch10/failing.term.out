@@ -1,0 +1,5 @@
+$ go test
+--- FAIL: TestDiscount (0.00s)
+    discount_test.go:10: Discount(100, true) = 90, want 80
+FAIL
+FAIL	example.com/failing	0.002s

@@ -1,0 +1,2 @@
+#cwd ch05/errbench
+go test -bench . -benchmem

@@ -1,0 +1,12 @@
+$ go test -bench . -benchmem
+goos: linux
+goarch: amd64
+pkg: example.com/allocbench
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkJoinPlus-2      	    1182	   1013969 ns/op	 3212595 B/op	     999 allocs/op
+BenchmarkJoinBuilder-2   	  117206	     11143 ns/op	   24824 B/op	      14 allocs/op
+BenchmarkJoinGrow-2      	  282638	      4743 ns/op	    6144 B/op	       1 allocs/op
+BenchmarkRenderNew-2     	  844688	      1559 ns/op	    4144 B/op	       2 allocs/op
+BenchmarkRenderPool-2    	48544810	        21.36 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	example.com/allocbench	8.280s

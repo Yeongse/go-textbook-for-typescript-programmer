@@ -1,0 +1,4 @@
+問題のない処理
+<nil>
+panic: assignment to entry in nil map
+panic: runtime error: index out of range [5] with length 2

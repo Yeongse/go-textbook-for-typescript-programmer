@@ -1,0 +1,18 @@
+$ go run .
+1319772
+$ go run .
+1603163
+$ go run -race . 2>&1 | head -13
+==================
+WARNING: DATA RACE
+Read at 0x00c000012208 by goroutine 8:
+  main.main.func1()
+      ~/gobook/racedemo/main.go:17 +0x99
+
+Previous write at 0x00c000012208 by goroutine 7:
+  main.main.func1()
+      ~/gobook/racedemo/main.go:17 +0xab
+
+Goroutine 8 (running) created at:
+  main.main()
+      ~/gobook/racedemo/main.go:14 +0x78

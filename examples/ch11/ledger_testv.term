@@ -1,0 +1,2 @@
+#cwd ch11/ledger
+go test -v -run "TestFailureChangesNothing|TestIdempotent" ./internal/ledger | grep -v "^=== "

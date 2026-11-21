@@ -1,0 +1,93 @@
+<header class="ch-head">
+  <div class="ch-no"><span>はじめに</span></div>
+  <h1>TypeScriptから学ぶGo</h1>
+  <p class="lead">TypeScriptを書ける人が、Goで実務のバックエンドを書けるようになるまでを扱う。同じ処理を2つの言語で並べ、<mark>Goがなぜそう動くのか</mark>を内部の仕組みから説明する。</p>
+</header>
+
+<h2 id="home-about">この教材の方針</h2>
+<p>文法を順に並べるだけなら、公式のチュートリアルで足ります。この教材は、TypeScriptの知識を足場にして、Goの挙動を理由から理解することを目的にしています。そのために、3つの方針をとっています。</p>
+<ol>
+  <li>同じ処理をTypeScriptとGoで左右に並べ、どこが同じでどこが違うかを見えるようにする。</li>
+  <li>用語は公式の仕様とリファレンスに沿って定義し、挙動の理由はメモリとランタイムの動きを図にして説明する。</li>
+  <li>コード例はすべて実行し、その出力を載せる。速さやメモリの違いは、計測した数字で示す。</li>
+</ol>
+<p>最終的な到達点は、第11章の台帳サービス（冪等キー付きの送金API）をGoで実装し、第12章でアルゴリズム問題をGoで解けるようになることです。</p>
+
+<h2 id="home-legend">紙面の読み方</h2>
+<p>コードの枠は、Goが濃い線、TypeScriptが薄い線です。枠の下に続く「出力」は、そのコードを実行した結果です。</p>
+{{cmprun ch01/hello/hello.ts ch01/hello/main.go}}
+<p>本文の途中には、役割の違う6種類の囲みが出てきます。</p>
+<div class="legend">
+  <aside class="note def"><span class="nt">定義</span><p>用語の意味を、公式の仕様に沿って言い切る。出典を添える。</p></aside>
+  <aside class="note ts"><span class="nt">TypeScriptとの違い</span><p>同じつもりで書くと挙動が変わる点を、TypeScript側の感覚と対比する。</p></aside>
+  <aside class="note deep"><span class="nt">内部のしくみ</span><p>なぜその挙動になるのかを、メモリやランタイムの動きから説明する。</p></aside>
+  <aside class="note perf"><span class="nt">書き方で変わる</span><p>内部の設計のために、書き方で速さやメモリが変わる例を、計測して示す。</p></aside>
+  <aside class="note trap"><span class="nt">落とし穴</span><p>実務やコーディング面接でバグになりやすい点。必ず手で動かす。</p></aside>
+  <aside class="note"><span class="nt">メモ</span><p>補足と、後の章で詳しく扱う話題への案内。</p></aside>
+</div>
+
+<h2 id="home-env">検証した環境</h2>
+<div class="tw"><table>
+  <tr><th>項目</th><th>バージョン</th><th>備考</th></tr>
+  <tr><td>Go</td><td>1.24.7（linux/amd64）</td><td>1.23以降なら、この教材のコードはそのまま動く想定</td></tr>
+  <tr><td>Node.js</td><td>22.23.4</td><td>TypeScriptの例は<code>node ファイル名.ts</code>で実行</td></tr>
+  <tr><td>TypeScript</td><td>7.0.2</td><td><code>tsc --strict</code>で型検査</td></tr>
+  <tr><td>計測に使った機械</td><td>CPUコア2つのLinux</td><td>ベンチマークの数字はこの環境のもの</td></tr>
+</table></div>
+<p>実行ファイルのサイズ、メモリアドレス、所要時間、mapの表示順は、環境や実行のたびに変わります。ベンチマークの数字も同じです。本文では、数字そのものではなく、桁や比率の違いを読み取ってください。</p>
+
+<h2 id="home-road">章立て</h2>
+<p>全13章が書き上がっています。全体で約335ページ（A4換算）です。</p>
+<div class="tw"><table class="road">
+  <tr><th>章</th><th>内容</th><th class="num">ページ</th><th>状態</th></tr>
+  <tr><td>01</td><td>環境と最初のプログラム、モジュールの定義、ランタイムの概要</td><td class="num">21</td><td class="st">公開中</td></tr>
+  <tr><td>02</td><td>基本文法、ポインタ、スタックとヒープ、GCの基本</td><td class="num">31</td><td class="st">公開中</td></tr>
+  <tr><td>03</td><td>データ構造：配列、slice、map、struct</td><td class="num">30</td><td class="st">公開中</td></tr>
+  <tr><td>04</td><td>メソッドとinterface</td><td class="num">27</td><td class="st">公開中</td></tr>
+  <tr><td>05</td><td>エラー処理</td><td class="num">21</td><td class="st">公開中</td></tr>
+  <tr><td>06</td><td>パッケージとジェネリクス</td><td class="num">21</td><td class="st">公開中</td></tr>
+  <tr><td>07</td><td>並行処理：goroutine、channel、sync、context、スケジューラの詳細</td><td class="num">36</td><td class="st">公開中</td></tr>
+  <tr><td>08</td><td>メモリとランタイムのしくみ：GCの詳細、調整、計測</td><td class="num">22</td><td class="st">公開中</td></tr>
+  <tr><td>09</td><td>標準ライブラリ：HTTP・JSON・DB</td><td class="num">32</td><td class="st">公開中</td></tr>
+  <tr><td>10</td><td>テストとプロファイル</td><td class="num">20</td><td class="st">公開中</td></tr>
+  <tr><td>11</td><td>台帳サービスを作る</td><td class="num">29</td><td class="st">公開中</td></tr>
+  <tr><td>12</td><td>Goでアルゴリズムを解く</td><td class="num">25</td><td class="st">公開中</td></tr>
+  <tr><td>13</td><td>付録：早見表・落とし穴・用語集</td><td class="num">14</td><td class="st">公開中</td></tr>
+</table></div>
+<p>ページ数は、A4で印刷したときの実測です。</p>
+
+<h2 id="home-how">進め方</h2>
+<ol>
+  <li>コードの出力は、枠の下を見る前に自分で予想する。外れた箇所が、TypeScriptの感覚とずれている場所になる。</li>
+  <li>最初の3章は、コピーせずに自分で打つ。<code>:=</code>や<code>if err != nil</code>は、手が覚えると速くなる。</li>
+  <li>各章の最後の練習問題を解く。解答は折りたたんである。</li>
+  <li>エラーの例は、自分でも同じエラーを出してメッセージを読む。</li>
+  <li>「書き方で変わる」のベンチマークは、手元でも実行して数字を比べる。</li>
+</ol>
+
+<h2 id="home-terms">用語の約束</h2>
+<p>言語のキーワードや型の名前は、コードに書くとおり英字のままにします。日本語にするのは概念の名前だけです。各用語の正確な定義は、最初に出てくる章の「定義」の囲みにあります。</p>
+<div class="tw"><table>
+  <tr><th>この教材での表記</th><th>意味</th><th>定義のある章</th></tr>
+  <tr><td>モジュール、パッケージ</td><td>配布の単位と、コンパイルの単位</td><td>1</td></tr>
+  <tr><td>ランタイム、goroutine、スケジューラ</td><td>実行ファイルに組み込まれる実行時の仕組みと、その部品</td><td>1</td></tr>
+  <tr><td>ゼロ値</td><td>値を代入していない変数に入っている、型ごとの初期値</td><td>2</td></tr>
+  <tr><td>スタック、ヒープ、GC</td><td>値を置く2種類の場所と、ヒープを回収する仕組み</td><td>2</td></tr>
+  <tr><td>slice、基底配列、ヘッダ</td><td>列を表す型と、そのデータの置き場所、本体である小さな組</td><td>3</td></tr>
+  <tr><td>ワード</td><td>ポインタ1つ分の大きさ。64ビット環境では8バイト</td><td>3</td></tr>
+</table></div>
+<p>全部の用語は、第13章の用語集にまとめてあります。</p>
+
+<h2 id="home-refs">参考にした資料</h2>
+<p>定義と内部処理の説明は、次の公式の資料に沿っています。原文に当たるときの入口にしてください。</p>
+<div class="tw"><table class="refs">
+  <tr><th>資料</th><th>この教材で使った内容</th></tr>
+  <tr><td><a href="https://go.dev/ref/mod">Go Modules Reference</a></td><td>モジュール、パッケージ、バージョン、go.mod、バージョンの選ばれ方</td></tr>
+  <tr><td><a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></td><td>ゼロ値、文字列、配列、slice、map、struct、ポインタ、公開される名前</td></tr>
+  <tr><td><a href="https://go.dev/doc/gc-guide">A Guide to the Go Garbage Collector</a></td><td>スタックとヒープ、GCの周期、GOGC、確保を減らす指針</td></tr>
+  <tr><td><a href="https://go.dev/ref/mem">The Go Memory Model</a></td><td>データ競合の定義、channelと鍵が保証する順序</td></tr>
+  <tr><td><a href="https://go.googlesource.com/proposal/+/master/design/generics-implementation-gcshape.md">Generics implementation - GC Shape Stenciling</a></td><td>ジェネリクスが、形ごとの機械語と辞書で実現されていること</td></tr>
+  <tr><td><a href="https://go.dev/doc/go1.25">Go 1.25</a>、<a href="https://go.dev/doc/go1.26">1.26</a>、<a href="https://go.dev/doc/go1.27">1.27</a> Release Notes</td><td>検証環境（1.24）より後に加わった変更。<code>WaitGroup.Go</code>、コンテナ対応の<code>GOMAXPROCS</code>、新しいGC、メソッドの型パラメータ</td></tr>
+  <tr><td><a href="https://docs.google.com/document/d/1TTj4T2JO42uD5ID9e89oa0sLKhJYD0Y_kqxDv3I3XMw/mobilebasic">Scalable Go Scheduler Design Doc</a></td><td>スケジューラのG・M・P</td></tr>
+  <tr><td><a href="https://go.dev/blog/slices-intro">Go Slices: usage and internals</a></td><td>sliceのヘッダと基底配列</td></tr>
+</table></div>

@@ -1,0 +1,231 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第13章</span></div>
+  <h1>付録：早見表・落とし穴・用語集</h1>
+  <p class="lead">ここまでの内容を、引きやすい形にまとめ直す。書き方を忘れたとき、レビューの前、面接の前に開くための章である。<mark>どの項目にも、くわしく説明した章を付けてある</mark>。</p>
+  <div class="goals"><h2>この章にあるもの</h2><ul>
+    <li>TypeScriptの書き方から引く、Goの書き方の早見表</li>
+    <li>つまずきやすい点の一覧</li>
+    <li><code>go</code>コマンドの早見表</li>
+    <li>面接で聞かれやすい質問と、答えの要点</li>
+    <li>バージョンごとの主な変更</li>
+    <li>用語集</li>
+  </ul></div>
+</header>
+
+{{fig learning-map|この教材の全体。前の段が、次の段の土台になっている。}}
+
+<h2 id="ch13-cheat"><span class="sec">13.1</span>書き方の早見表</h2>
+<p>Goの欄の書き方は、1つのプログラムにまとめて、コンパイルと実行を確かめてあります。</p>
+<h3>変数と型</h3>
+<div class="tw"><table>
+  <tr><th>TypeScript</th><th>Go</th><th>章</th></tr>
+  <tr><td><code>const limit = 10</code></td><td><code>const limit = 10</code>（コンパイル時に決まる値だけ）</td><td>2</td></tr>
+  <tr><td><code>let x = 1</code></td><td><code>x := 1</code></td><td>2</td></tr>
+  <tr><td><code>let y: number</code></td><td><code>var y int</code>（ゼロ値の0で始まる）</td><td>2</td></tr>
+  <tr><td><code>let p: User | null = null</code></td><td><code>var p *User</code>（<code>nil</code>で始まる）</td><td>2</td></tr>
+  <tr><td><code>type User = { name: string }</code></td><td><code>type User struct { Name string }</code></td><td>3</td></tr>
+  <tr><td><code>interface Greeter { greet(): string }</code></td><td><code>type Greeter interface { Greet() string }</code></td><td>4</td></tr>
+  <tr><td><code>class</code>のメソッド</td><td><code>func (u User) Greet() string { ... }</code></td><td>4</td></tr>
+  <tr><td><code>enum Status { Active, Suspended }</code></td><td><code>const ( Active Status = iota; Suspended )</code></td><td>13</td></tr>
+  <tr><td><code>number[]</code></td><td><code>[]int</code></td><td>3</td></tr>
+  <tr><td><code>Record&lt;string, number&gt;</code>、<code>Map</code></td><td><code>map[string]int</code></td><td>3</td></tr>
+  <tr><td><code>T | undefined</code>（省略できる値）</td><td><code>*T</code>、または<code>(T, bool)</code>を返す</td><td>3、9</td></tr>
+  <tr><td><code>function f&lt;T&gt;(x: T)</code></td><td><code>func F[T any](x T)</code></td><td>6</td></tr>
+</table></div>
+<p>表のうち、列挙だけは本文で扱っていないので、ここで補います。Goには<code>enum</code>がありません。整数に名前を付けた型と、定数の組で表します。</p>
+{{run ch13/enum.go}}
+<p><code>iota</code>は、<code>const</code>のかたまりの中で、行ごとに0、1、2と増える数です。2行目からは、型と式を省略でき、上の行と同じ形が繰り返されます。<code>String</code>メソッドを付けておくと、第4章で見たとおり、表示のときに名前が出ます。</p>
+<p>TypeScriptの<code>enum</code>や文字列の合併型と違い、値の範囲はコンパイラが守ってくれません。<code>Status(99)</code>のような、定義していない数も入ります。また、ゼロ値が最初の定数になるので、「設定し忘れ」と「Active」の区別がつきません。区別したいときは、0を「未設定」を表す定数にして、意味のある値を1から始めます。</p>
+<h3>制御と関数</h3>
+<div class="tw"><table>
+  <tr><th>TypeScript</th><th>Go</th><th>章</th></tr>
+  <tr><td><code>if (n &gt; 2) { }</code></td><td><code>if n &gt; 2 { }</code>。<code>if n := f(); n &gt; 2 { }</code>とも書ける</td><td>2</td></tr>
+  <tr><td><code>for (const v of xs)</code></td><td><code>for _, v := range xs</code></td><td>2</td></tr>
+  <tr><td><code>for (const [k, v] of m)</code></td><td><code>for k, v := range m</code>（順序は不定）</td><td>3</td></tr>
+  <tr><td><code>while (cond)</code></td><td><code>for cond { }</code></td><td>2</td></tr>
+  <tr><td><code>switch</code>（<code>break</code>が必要）</td><td><code>switch</code>（<code>break</code>は不要。次へ落ちない）</td><td>2</td></tr>
+  <tr><td><code>(a, b) =&gt; a + b</code></td><td><code>func(a, b int) int { return a + b }</code></td><td>2</td></tr>
+  <tr><td><code>throw new Error("x")</code></td><td><code>return errors.New("x")</code></td><td>5</td></tr>
+  <tr><td><code>try { } catch (e) { }</code></td><td><code>v, err := f(); if err != nil { }</code></td><td>5</td></tr>
+  <tr><td><code>finally</code></td><td><code>defer</code></td><td>2、5</td></tr>
+  <tr><td><code>e instanceof NotFoundError</code></td><td><code>errors.Is(err, ErrNotFound)</code>、<code>errors.As</code></td><td>5</td></tr>
+</table></div>
+<h3>コレクションと文字列</h3>
+<div class="tw"><table>
+  <tr><th>TypeScript</th><th>Go</th><th>章</th></tr>
+  <tr><td><code>xs.push(4)</code></td><td><code>xs = append(xs, 4)</code></td><td>3</td></tr>
+  <tr><td><code>xs.map(f)</code>、<code>xs.filter(f)</code></td><td><code>for</code>で書く。または自分で<code>Map[T, U]</code>を用意する</td><td>3、6</td></tr>
+  <tr><td><code>xs.includes(3)</code></td><td><code>slices.Contains(xs, 3)</code></td><td>6</td></tr>
+  <tr><td><code>m.get("k")</code></td><td><code>v, ok := m["k"]</code></td><td>3</td></tr>
+  <tr><td><code>m.delete("k")</code></td><td><code>delete(m, "k")</code></td><td>3</td></tr>
+  <tr><td><code>`${name} is ${age}`</code></td><td><code>fmt.Sprintf("%s is %d", name, age)</code></td><td>2</td></tr>
+  <tr><td><code>s.toUpperCase()</code>、<code>s.includes("x")</code></td><td><code>strings.ToUpper(s)</code>、<code>strings.Contains(s, "x")</code></td><td>2</td></tr>
+  <tr><td><code>JSON.parse(text)</code></td><td><code>json.Unmarshal([]byte(text), &amp;v)</code></td><td>9</td></tr>
+</table></div>
+<h3>非同期と並行</h3>
+<div class="tw"><table>
+  <tr><th>TypeScript</th><th>Go</th><th>章</th></tr>
+  <tr><td><code>await f()</code></td><td><code>f()</code>（待つ処理も、普通に呼ぶ）</td><td>1、7</td></tr>
+  <tr><td><code>f()</code>（<code>await</code>しない）</td><td><code>go f()</code></td><td>7</td></tr>
+  <tr><td><code>await Promise.all([...])</code></td><td><code>sync.WaitGroup</code>、<code>errgroup</code></td><td>7</td></tr>
+  <tr><td><code>AbortController</code>、<code>AbortSignal.timeout</code></td><td><code>context.WithCancel</code>、<code>context.WithTimeout</code></td><td>7</td></tr>
+  <tr><td>（1スレッドなので不要）</td><td><code>sync.Mutex</code>、<code>sync/atomic</code>、channel</td><td>7</td></tr>
+</table></div>
+<h3>道具</h3>
+<div class="tw"><table>
+  <tr><th>TypeScript</th><th>Go</th><th>章</th></tr>
+  <tr><td><code>package.json</code>、<code>npm install</code></td><td><code>go.mod</code>、<code>go get</code>、<code>go mod tidy</code></td><td>1、6</td></tr>
+  <tr><td><code>tsc</code>、<code>node</code></td><td><code>go build</code>、<code>go run</code></td><td>1</td></tr>
+  <tr><td>Prettier、ESLint</td><td><code>gofmt</code>、<code>go vet</code></td><td>1</td></tr>
+  <tr><td>Jest、Vitest</td><td><code>go test</code></td><td>10</td></tr>
+  <tr><td><code>export</code></td><td>名前を大文字で始める</td><td>1</td></tr>
+</table></div>
+
+<h2 id="ch13-traps"><span class="sec">13.2</span>つまずきやすい点</h2>
+<p>各章の「落とし穴」を、1か所に集めます。コードレビューの前の確認にも使えます。</p>
+<div class="tw"><table>
+  <tr><th>何をしたとき</th><th>何が起きるか</th><th>どうするか</th><th>章</th></tr>
+  <tr><td><code>:=</code>を、内側のブロックで使った</td><td>外の変数とは別の、新しい変数ができる。外の変数は変わらない</td><td>外の変数に入れるなら<code>=</code>を使う</td><td>2</td></tr>
+  <tr><td>文字列に添字でアクセスした</td><td>文字ではなく、バイトが返る</td><td>文字単位なら<code>for range</code>か<code>[]rune</code></td><td>2</td></tr>
+  <tr><td>sliceの一部を切り出して、<code>append</code>した</td><td>容量が残っていれば、もとのsliceの中身が書き換わる</td><td>独立させたいなら<code>slices.Clone</code></td><td>3、12</td></tr>
+  <tr><td>大きなsliceや文字列の一部を、長く持ち続けた</td><td>全体が回収されない</td><td><code>Clone</code>で写す</td><td>3、8</td></tr>
+  <tr><td><code>nil</code>のmapに書き込んだ</td><td>panicする</td><td><code>map[K]V{}</code>か<code>make</code>で作る</td><td>3</td></tr>
+  <tr><td>mapを<code>for range</code>で回した</td><td>順序が実行のたびに変わる</td><td>順序が要るなら、キーを並べ替えてから回す</td><td>3、12</td></tr>
+  <tr><td>値レシーバのメソッドで、フィールドを書き換えた</td><td>コピーが変わるだけで、もとの値は変わらない</td><td>書き換えるメソッドは、ポインタレシーバにする</td><td>4</td></tr>
+  <tr><td><code>nil</code>のポインタを、interfaceの変数に入れた</td><td><code>!= nil</code>が真になる</td><td>エラーがないときは、<code>nil</code>そのものを返す</td><td>4、5</td></tr>
+  <tr><td>エラーを、ログに出してから上にも返した</td><td>同じエラーが、何度もログに出る</td><td>1回だけ処理する。返すなら文脈を足す</td><td>5</td></tr>
+  <tr><td>ループの中で<code>defer</code>した</td><td>関数を抜けるまで実行されない。開いたものがたまる</td><td>1件ぶんの処理を関数に分ける</td><td>2、13</td></tr>
+  <tr><td>goroutineを起動して、<code>main</code>を終えた</td><td>goroutineの終了を待たずに、プログラムが終わる</td><td><code>WaitGroup</code>かchannelで待つ</td><td>7</td></tr>
+  <tr><td>複数のgoroutineから、同じ変数やmapに書いた</td><td>データ競合。値が壊れる。mapはプログラムが止まる</td><td><code>Mutex</code>で守る。<code>-race</code>で見つける</td><td>7</td></tr>
+  <tr><td>受け取る相手のいないchannelに送った</td><td>goroutineが、終わらずに残り続ける</td><td>バッファを付ける。contextで出口を作る</td><td>7</td></tr>
+  <tr><td>closeずみのchannelに送った、2回closeした</td><td>panicする</td><td>closeは、送る側が1か所で行う</td><td>7</td></tr>
+  <tr><td><code>http.Get</code>や<code>http.DefaultClient</code>を使った</td><td>時間切れがなく、相手が黙ると待ち続ける</td><td><code>Timeout</code>を設定した<code>Client</code>を作る</td><td>9</td></tr>
+  <tr><td><code>res.Body</code>や<code>rows</code>を閉じ忘れた</td><td>接続がプールに戻らず、やがて足りなくなる</td><td>取得した直後に<code>defer ...Close()</code></td><td>9</td></tr>
+  <tr><td>エラーの応答を書いたあと、<code>return</code>し忘れた</td><td>処理が続き、応答が2回書かれる</td><td>書く行と<code>return</code>を組にする</td><td>9</td></tr>
+  <tr><td>金額を<code>float64</code>で持った</td><td>誤差が積もり、合計が合わなくなる</td><td>最小の単位の整数で持つ</td><td>11</td></tr>
+  <tr><td>整数が上限を超えた</td><td>エラーにならず、負の数に回り込む</td><td>範囲を見積もる。真ん中は<code>lo + (hi-lo)/2</code></td><td>12、13</td></tr>
+</table></div>
+<p>最後の2行と、ループの中の<code>defer</code>は、ここで動きを確かめておきます。</p>
+{{run ch13/overflow.go}}
+<p>上限に1を足すと、最小の値になります。最後の行の左は、<code>(lo+hi)/2</code>の足し算が上限を超えて、負の数になっています。右の書き方なら、正しい真ん中が得られます。</p>
+{{run ch13/defer_loop.go}}
+<p>前半では、「閉じる」が2つとも、ループが終わったあとに実行されています。ファイルを1000個開くループなら、1000個が開いたままになります。後半のように、1件ぶんを関数にすれば、その関数を抜けるたびに閉じられます。</p>
+
+<h2 id="ch13-cmd"><span class="sec">13.3</span>コマンドの早見表</h2>
+<div class="tw"><table>
+  <tr><th>コマンド</th><th>すること</th><th>章</th></tr>
+  <tr><td><code>go run .</code></td><td>コンパイルして、そのまま実行する</td><td>1</td></tr>
+  <tr><td><code>go build -o app ./cmd/app</code></td><td>実行ファイルを作る</td><td>1</td></tr>
+  <tr><td><code>gofmt -l -w .</code></td><td>整形する。<code>-l</code>は、整形が必要なファイルの一覧</td><td>1</td></tr>
+  <tr><td><code>go vet ./...</code></td><td>誤りの疑いがある書き方を指摘する</td><td>1</td></tr>
+  <tr><td><code>go mod init パス</code></td><td>モジュールを作る</td><td>1</td></tr>
+  <tr><td><code>go get パス@バージョン</code></td><td>依存を足す、バージョンを変える</td><td>6</td></tr>
+  <tr><td><code>go mod tidy</code></td><td>使っていない依存を消し、足りない依存を足す</td><td>6</td></tr>
+  <tr><td><code>go list -m all</code></td><td>使われるモジュールとバージョンの一覧</td><td>6</td></tr>
+  <tr><td><code>go test ./...</code></td><td>すべてのパッケージのテストを実行する</td><td>10</td></tr>
+  <tr><td><code>go test -run 名前 -v</code></td><td>名前の合うテストだけを、経過つきで実行する</td><td>10</td></tr>
+  <tr><td><code>go test -race ./...</code></td><td>データ競合の検出器を付けて実行する</td><td>7、10</td></tr>
+  <tr><td><code>go test -cover</code></td><td>カバレッジを表示する</td><td>10</td></tr>
+  <tr><td><code>go test -bench . -benchmem</code></td><td>ベンチマークを、確保の量つきで実行する</td><td>10</td></tr>
+  <tr><td><code>go test -bench . -cpuprofile cpu.out</code></td><td>CPUプロファイルを取る</td><td>10</td></tr>
+  <tr><td><code>go tool pprof -top cpu.out</code></td><td>プロファイルを集計して表示する</td><td>10</td></tr>
+  <tr><td><code>go build -gcflags='-m'</code></td><td>エスケープ解析の判断を表示する</td><td>2、8</td></tr>
+  <tr><td><code>GODEBUG=gctrace=1 ./app</code></td><td>GCの記録を、1回ごとに表示する</td><td>8</td></tr>
+  <tr><td><code>go doc パッケージ.名前</code></td><td>ドキュメントを端末で読む</td><td>—</td></tr>
+  <tr><td><code>go env</code></td><td>Goの設定（<code>GOPATH</code>、<code>GOOS</code>など）を表示する</td><td>—</td></tr>
+</table></div>
+
+<h2 id="ch13-qa"><span class="sec">13.4</span>面接で聞かれやすい質問</h2>
+<p>Goを使う職種の面接で、よく聞かれる質問と、答えの要点です。要点を自分の言葉で説明できるか、試してください。詰まったら、右の章に戻ります。</p>
+<div class="tw"><table>
+  <tr><th>質問</th><th>答えの要点</th><th>章</th></tr>
+  <tr><td>配列とsliceの違いは</td><td>配列は長さが型の一部で、値として丸ごとコピーされる。sliceは、配列の一部を指す、ポインタと長さと容量の組</td><td>3</td></tr>
+  <tr><td><code>append</code>は何をするか</td><td>容量が足りれば同じ配列に書き、足りなければ大きな配列を確保して写す。だから戻り値を受け取る</td><td>3</td></tr>
+  <tr><td>値レシーバとポインタレシーバの使い分けは</td><td>書き換える、大きい、鍵を持つ、ならポインタ。1つの型の中ではそろえる</td><td>4</td></tr>
+  <tr><td>interfaceは、どう実装を結びつけるか</td><td>宣言は要らない。メソッドがそろっていれば満たす。interfaceは、使う側で小さく定義する</td><td>4</td></tr>
+  <tr><td><code>nil</code>でないのに<code>nil</code>に見えるinterfaceとは</td><td>interfaceの値は、型と値の組。型が入っていれば、値が<code>nil</code>のポインタでも、interfaceとしては<code>nil</code>でない</td><td>4</td></tr>
+  <tr><td>例外がないのに、エラーをどう扱うか</td><td>戻り値で返す。<code>%w</code>で文脈を足して包み、<code>errors.Is</code>と<code>errors.As</code>で見分ける。panicは、プログラムの誤りに限る</td><td>5</td></tr>
+  <tr><td>goroutineとOSスレッドの違いは</td><td>goroutineは、ランタイムが少数のスレッドに割り当てて動かす。スタックは2KBから始まり、待つあいだスレッドを使わない</td><td>1、7</td></tr>
+  <tr><td>スケジューラはどう動くか</td><td>G、M、Pの3つ。Pごとに待ち行列を持ち、空になれば他から取ってくる。長く走るgoroutineには割り込む</td><td>7</td></tr>
+  <tr><td>channelと<code>Mutex</code>は、どう使い分けるか</td><td>状態を守るなら<code>Mutex</code>。仕事や結果を受け渡すならchannel</td><td>7</td></tr>
+  <tr><td>バッファありとなしのchannelの違いは</td><td>なしは手渡しで、相手が現れるまで待つ。ありは、いっぱいになるまで送る側が待たない</td><td>7</td></tr>
+  <tr><td>contextは何のためにあるか</td><td>取り消しと期限を、呼び出しの連鎖に沿って伝える。最初の引数で受け取り、待つ処理で<code>Done</code>を確かめる</td><td>7</td></tr>
+  <tr><td>データ競合を、どう見つけ、どう防ぐか</td><td><code>-race</code>で見つける。<code>Mutex</code>か<code>atomic</code>で守るか、触るgoroutineを1つに決める</td><td>7</td></tr>
+  <tr><td>goroutineリークとは</td><td>待ち続けたまま終わらないgoroutine。送受信の相手がいない、contextを見ていない、が主な原因</td><td>7</td></tr>
+  <tr><td>GoのGCの特徴は</td><td>マークとスイープ。マークの大部分をプログラムと同時に進め、止める時間が短い。値を移動しない</td><td>2、8</td></tr>
+  <tr><td>エスケープ解析とは</td><td>値をスタックに置けるかを、コンパイラが判断すること。関数の外でも使われうる値は、ヒープに置かれる</td><td>2、8</td></tr>
+  <tr><td><code>GOGC</code>と<code>GOMEMLIMIT</code>は何を決めるか</td><td><code>GOGC</code>はGCの頻度、<code>GOMEMLIMIT</code>はメモリの上限。どちらも、メモリとCPUの交換</td><td>8</td></tr>
+  <tr><td>性能の問題を、どう調べるか</td><td>ベンチマークで測り、プロファイルで場所を特定し、直して、もう一度測る</td><td>10</td></tr>
+  <tr><td>ジェネリクスとinterfaceの使い分けは</td><td>型だけが違う同じ処理はジェネリクス。型ごとに動きが違うならinterface</td><td>6</td></tr>
+  <tr><td>送金のAPIを、どう安全にするか</td><td>金額は整数。操作をトランザクションにまとめる。確認と更新を1つの文にする。冪等キーで二重実行を防ぐ</td><td>11</td></tr>
+  <tr><td>サーバーを、どう止めるか</td><td>終了の合図を受けて<code>Shutdown</code>を呼び、処理中のリクエストを待つ。待つ時間には上限を付ける</td><td>9</td></tr>
+</table></div>
+
+<h2 id="ch13-ver"><span class="sec">13.5</span>バージョンごとの主な変更</h2>
+<p>この教材の例は、Go 1.24で実行して確かめました。そのあとのバージョンで加わった主な変更を、本文で触れたものを中心にまとめます。Goは、古いコードが新しいバージョンでもそのまま動くことを約束しているので、この教材のコードは、新しいバージョンでもそのまま使えます。</p>
+<div class="tw"><table>
+  <tr><th>バージョン</th><th>主な変更</th><th>本文で触れた章</th></tr>
+  <tr><td>1.22</td><td>ループ変数が、反復のたびに新しく作られるようになった。<code>ServeMux</code>が、メソッドとパスの変数に対応した</td><td>2、9</td></tr>
+  <tr><td>1.24</td><td><code>for b.Loop()</code>、<code>runtime.AddCleanup</code>、<code>weak.Pointer</code>が加わった</td><td>8、10</td></tr>
+  <tr><td>1.25</td><td><code>WaitGroup.Go</code>、<code>testing/synctest</code>が加わった。<code>GOMAXPROCS</code>の既定値が、コンテナのCPUの上限を見るようになった</td><td>7、8、10</td></tr>
+  <tr><td>1.26</td><td>新しいGC（Green Tea）が既定になった。sliceの中身をスタックに置ける場面が広がった</td><td>8</td></tr>
+  <tr><td>1.27</td><td>メソッドが、自分の型パラメータを宣言できるようになった。<code>encoding/json/v2</code>が加わった</td><td>6、9</td></tr>
+</table></div>
+<p class="src">出典：<a href="https://go.dev/doc/devel/release">Release History</a>と、各バージョンのRelease Notes</p>
+
+<h2 id="ch13-glossary"><span class="sec">13.6</span>用語集</h2>
+<div class="tw"><table>
+  <tr><th>用語</th><th>英語</th><th>意味</th><th>章</th></tr>
+  <tr><td>モジュール</td><td>module</td><td>まとめてバージョンを付けて配る、パッケージの集まり。<code>go.mod</code>がある</td><td>1</td></tr>
+  <tr><td>パッケージ</td><td>package</td><td>同じフォルダで一緒にコンパイルされる、ファイルの集まり</td><td>1</td></tr>
+  <tr><td>ランタイム</td><td>runtime</td><td>実行ファイルに組み込まれ、メモリとgoroutineを管理する仕組み</td><td>1</td></tr>
+  <tr><td>ゼロ値</td><td>zero value</td><td>初期値を書かなかった変数に入る、型ごとに決まった値</td><td>2</td></tr>
+  <tr><td>ポインタ</td><td>pointer</td><td>値の置き場所を指す値</td><td>2</td></tr>
+  <tr><td>スタック</td><td>stack</td><td>関数の中の変数を置く領域。goroutineごとにある</td><td>2、8</td></tr>
+  <tr><td>ヒープ</td><td>heap</td><td>関数を抜けたあとも使われる値を置く領域。GCが管理する</td><td>2、8</td></tr>
+  <tr><td>エスケープ解析</td><td>escape analysis</td><td>値をスタックに置けるかを、コンパイラが判断すること</td><td>2、8</td></tr>
+  <tr><td>ガベージコレクション</td><td>garbage collection</td><td>使われなくなったヒープの値を、自動で回収する仕組み</td><td>2、8</td></tr>
+  <tr><td>slice</td><td>slice</td><td>配列の一部を指す、ポインタと長さと容量の組</td><td>3</td></tr>
+  <tr><td>容量</td><td>capacity</td><td>sliceが、配列を確保し直さずに伸ばせる上限</td><td>3</td></tr>
+  <tr><td>レシーバ</td><td>receiver</td><td>メソッドが結びついている値。<code>func (u User)</code>の<code>u</code></td><td>4</td></tr>
+  <tr><td>埋め込み</td><td>embedding</td><td>structの中に、名前を付けずに別の型を置くこと。その型のメソッドを直接呼べる</td><td>4</td></tr>
+  <tr><td>メソッドセット</td><td>method set</td><td>ある型の値に対して呼べるメソッドの集まり</td><td>4</td></tr>
+  <tr><td>型アサーション</td><td>type assertion</td><td>interfaceの値から、具体的な型の値を取り出すこと</td><td>4</td></tr>
+  <tr><td>包む</td><td>wrap</td><td>もとのエラーを中に持つ、新しいエラーを作ること</td><td>5</td></tr>
+  <tr><td>センチネルエラー</td><td>sentinel error</td><td>比べるために、あらかじめ用意しておくエラーの値</td><td>5</td></tr>
+  <tr><td>型パラメータ</td><td>type parameter</td><td>関数や型の宣言で、角かっこに書く型の仮の名前</td><td>6</td></tr>
+  <tr><td>型制約</td><td>constraint</td><td>型パラメータに入れてよい型の集まりを定めるinterface</td><td>6</td></tr>
+  <tr><td>goroutine</td><td>goroutine</td><td>ランタイムが管理する、軽い実行の流れ</td><td>1、7</td></tr>
+  <tr><td>channel</td><td>channel</td><td>goroutineのあいだで値を送る通り道</td><td>7</td></tr>
+  <tr><td>データ競合</td><td>data race</td><td>同じ変数への書き込みが、別の読み書きと同時に起きること</td><td>7</td></tr>
+  <tr><td>デッドロック</td><td>deadlock</td><td>互いに相手を待って、誰も進めなくなること</td><td>7</td></tr>
+  <tr><td>context</td><td>context</td><td>取り消しの合図と期限を、関数から関数へ運ぶ値</td><td>7</td></tr>
+  <tr><td>スケジューラ</td><td>scheduler</td><td>goroutineをOSスレッドに割り当てる、ランタイムの部品</td><td>1、7</td></tr>
+  <tr><td>横取り</td><td>work stealing</td><td>手の空いたPが、ほかのPの待ち行列から仕事を取ってくること</td><td>7</td></tr>
+  <tr><td>根</td><td>root</td><td>GCがたどり始める場所。ローカル変数とパッケージ変数</td><td>8</td></tr>
+  <tr><td>マークとスイープ</td><td>mark and sweep</td><td>生きている値に印を付け、印のない場所を回収すること</td><td>2、8</td></tr>
+  <tr><td>Handler</td><td>handler</td><td>HTTPリクエストを処理するもの。<code>ServeHTTP</code>を持つinterface</td><td>9</td></tr>
+  <tr><td>ミドルウェア</td><td>middleware</td><td>Handlerを包んで、前後に処理を足すHandler</td><td>9</td></tr>
+  <tr><td>structタグ</td><td>struct tag</td><td>フィールドに付ける文字列。JSONのキーの名前などを指定する</td><td>9</td></tr>
+  <tr><td>接続プール</td><td>connection pool</td><td>開いた接続を取っておき、使い回す仕組み</td><td>9</td></tr>
+  <tr><td>トランザクション</td><td>transaction</td><td>複数の操作を、全部行うか、まったく行わないかにまとめる単位</td><td>9、11</td></tr>
+  <tr><td>テーブル駆動テスト</td><td>table-driven test</td><td>入力と期待値を表にして、1行ずつ確かめるテスト</td><td>10</td></tr>
+  <tr><td>フェイク</td><td>fake</td><td>テストのために用意する、簡単な実装を持つ代役</td><td>10</td></tr>
+  <tr><td>プロファイル</td><td>profile</td><td>時間や確保が、どの関数に集中しているかの記録</td><td>10</td></tr>
+  <tr><td>不変条件</td><td>invariant</td><td>どんな操作のあとでも、常に成り立つべき条件</td><td>11</td></tr>
+  <tr><td>冪等</td><td>idempotent</td><td>同じ操作を何度行っても、1回行ったときと結果が同じになる性質</td><td>11</td></tr>
+  <tr><td>複式の記録</td><td>double-entry</td><td>お金の移動を、合計が0になる2行で残す方法</td><td>11</td></tr>
+</table></div>
+
+<h2 id="ch13-next"><span class="sec">13.7</span>このあとに読むもの</h2>
+<p>この教材を終えたら、公式の文書を直接読めるはずです。どれも無料で、Goのチームが管理しています。</p>
+<div class="tw"><table>
+  <tr><th>文書</th><th>内容</th></tr>
+  <tr><td><a href="https://go.dev/doc/effective_go">Effective Go</a></td><td>Goらしい書き方の考え方。この教材の第2章から第7章の背景にあたる</td></tr>
+  <tr><td><a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></td><td>言語の仕様。細かい動きに迷ったときの最終的な答え</td></tr>
+  <tr><td><a href="https://go.dev/ref/mem">The Go Memory Model</a></td><td>並行処理で、何が保証されるか</td></tr>
+  <tr><td><a href="https://go.dev/doc/gc-guide">A Guide to the Go Garbage Collector</a></td><td>GCの仕組みと調整。第8章のもとになった文書</td></tr>
+  <tr><td><a href="https://go.dev/blog/">The Go Blog</a></td><td>新しい機能の背景と、設計の理由</td></tr>
+  <tr><td><a href="https://pkg.go.dev/std">Standard library</a></td><td>標準ライブラリのドキュメント。使う前に、パッケージの冒頭の説明を読む</td></tr>
+</table></div>
+<p>そして、いちばん効くのは、書くことです。第11章の台帳サービスに、「この先」の表から1つ選んで足してみてください。本物のDBにつなぐ、認証を足す、通貨を増やす。どれも、ここまでの章の道具で書けます。</p>

@@ -1,0 +1,2 @@
+panic: send on closed channel
+（以下、スタックトレースが続く）

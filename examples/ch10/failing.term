@@ -1,0 +1,2 @@
+#cwd ch10/failing
+!go test

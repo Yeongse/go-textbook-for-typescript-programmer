@@ -1,0 +1,2 @@
+#cwd ch07/counterbench
+go test -bench . -cpu 2

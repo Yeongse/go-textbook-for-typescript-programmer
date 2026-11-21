@@ -1,0 +1,1 @@
+./methodset_err.go:16:16: cannot use Doc{} (value of struct type Doc) as Saver value in variable declaration: Doc does not implement Saver (method Save has pointer receiver)

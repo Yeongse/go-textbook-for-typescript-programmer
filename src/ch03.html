@@ -1,0 +1,281 @@
+<header class="ch-head">
+  <div class="ch-no"><span>第3章</span></div>
+  <h1>データ構造</h1>
+  <p class="lead">配列、slice、map、structの4つを扱う。TypeScriptの配列やオブジェクトと使い方は似ているが、<mark>代入したときに何がコピーされるか</mark>が違う。その違いが、バグと速さの両方に効いてくる。</p>
+  <div class="goals"><h2>この章を終えるとできること</h2><ul>
+    <li>配列と slice の違いを説明できる</li>
+    <li>slice のヘッダ（ptr・len・cap）と基底配列の関係を図に描ける</li>
+    <li><code>append</code> が原因の共有バグを見つけて直せる</li>
+    <li>map の基本操作と、順序・<code>nil</code> の注意点を説明できる</li>
+    <li>struct のコピーと共有を使い分けられる</li>
+    <li>確保の回数を減らす書き方を、計測して選べる</li>
+  </ul></div>
+</header>
+
+<h2 id="ch03-array"><span class="sec">3.1</span>配列</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>配列</dfn>は、同じ型の要素を、決まった個数だけ番号順に並べたもの。長さは型の一部で、あとから変えられない。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<p>長さが型の一部なので、<code>[3]int</code> と <code>[4]int</code> は別の型で、互いに代入できません。そして、配列は<strong>値として扱われます</strong>。代入や引数渡しで、全要素がコピーされます。</p>
+{{fig array-vs-ref|Goの配列は代入で全要素がコピーされる。TypeScriptの配列は同じ実体を共有する。}}
+{{cmprun ch03/array.ts ch03/array.go}}
+<p>Goでは <code>b</code> を書き換えても <code>a</code> は変わりません。<code>==</code> も、同じ実体かどうかではなく、中身が等しいかどうかを比べます。</p>
+<p>ただし、実際のコードで配列を直接使うことは多くありません。長さを変えられないからです。ふだん使うのは、次に説明する slice です。配列は、slice の土台として裏で働きます。</p>
+
+<h2 id="ch03-slice"><span class="sec">3.2</span>slice</h2>
+<p>slice は、長さを変えられる列です。TypeScriptの配列にあたる場面では、ほぼすべて slice を使います。型は <code>[]int</code> のように、長さを書かずに表します。</p>
+{{run ch03/slice_basic.go}}
+<ul>
+  <li><code>len(s)</code> は要素の数、<code>cap(s)</code> は容量です。容量の意味は、すぐあとの図で説明します。</li>
+  <li>要素の追加は <code>append</code> です。<strong>結果を必ず受け取ります</strong>（<code>s = append(s, 40)</code>）。理由は3.4節でわかります。</li>
+  <li><code>make([]int, 3, 5)</code> は、長さ3・容量5の slice を作ります。中身はゼロ値です。</li>
+  <li>宣言しただけの slice は <code>nil</code> です。<code>nil</code> のままでも <code>len</code>、<code>range</code>、<code>append</code> は問題なく使えます。空かどうかは <code>len(s) == 0</code> で調べます。</li>
+</ul>
+<p>sliceは、それ自体はデータを持っていません。データは別の場所の配列にあり、sliceはその一部分を指しています。</p>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>slice</dfn>は、基底配列の連続した一部分を指し示す記述子。その部分の要素を、番号で読み書きできる。値を入れていないsliceは<code>nil</code>。</p>
+<p><dfn>基底配列</dfn>は、sliceの要素が実際に置かれている配列。<dfn>長さ</dfn>はsliceから見えている要素の数、<dfn>容量</dfn>は長さに、その先に続く基底配列の要素数を足したもの。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<p>「記述子」の実体は、3つの値を持つ小さな組です。この教材では<strong>ヘッダ</strong>と呼びます。</p>
+{{fig slice-header|sliceは ptr・len・cap の3つを持つ小さなヘッダで、データは別の場所にある基底配列に入っている。}}
+<div class="tw"><table>
+  <tr><th>ヘッダの中身</th><th>意味</th></tr>
+  <tr><td><code>ptr</code></td><td>基底配列の中で、この slice が始まる位置へのポインタ</td></tr>
+  <tr><td><code>len</code></td><td>いま見えている要素の数。添字で読み書きできるのは <code>0</code> から <code>len-1</code> まで</td></tr>
+  <tr><td><code>cap</code></td><td><code>ptr</code> の位置から基底配列の末尾までの要素数。ここまでは配列を作り直さずに伸ばせる</td></tr>
+</table></div>
+<p>slice を別の変数に代入したり、関数に渡したりすると、コピーされるのはこのヘッダだけです。64ビット環境では24バイトです（3.7節で実測します）。要素が100万個あっても、渡すコストは変わりません。そのかわり、コピー元とコピー先は<strong>同じ基底配列を見ています</strong>。</p>
+
+<h2 id="ch03-share"><span class="sec">3.3</span>スライス式と共有</h2>
+<p><code>s[1:3]</code> のように書くと、slice の一部を取り出せます。添字1から、3の<strong>手前</strong>までです。<code>s[:3]</code>（先頭から）、<code>s[1:]</code>（末尾まで）、<code>s[:]</code>（全体）と省略もできます。</p>
+{{run ch03/slice_share.go}}
+<p><code>t[0]</code> に書いた <code>99</code> が、<code>s</code> と <code>arr</code> からも見えています。スライス式は<strong>要素をコピーしません</strong>。同じ基底配列の、別の範囲を見るヘッダを新しく作るだけです。</p>
+{{fig slice-share|s[1:3] で作った t は新しいヘッダを持つが、基底配列は s と同じものを見ている。}}
+<p><code>t</code> の <code>cap</code> が <code>4</code> になっている点も確認してください。容量は、<code>t</code> の開始位置（添字1）から基底配列の末尾までを数えます。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p>TypeScriptの <code>arr.slice(1, 3)</code> は、新しい配列を作って<strong>コピーを返します</strong>。Goの <code>s[1:3]</code> は<strong>コピーしません</strong>。名前も書き方も似ていますが、動きは逆です。独立したコピーがほしいときは <code>slices.Clone(s[1:3])</code> と書きます。</p>
+</aside>
+
+<h3>一部だけ残すと全体が残る</h3>
+<p>共有には、見落としやすい影響がもう1つあります。大きな配列のごく一部をスライス式で残すと、配列全体が回収されません。GCは、基底配列がどこかのsliceからたどれる限り、その配列を残すからです。</p>
+{{fig slice-retain|大きな配列の一部をスライス式で残すと配列全体が回収されない。コピーして残せば元の配列は回収される。}}
+{{run ch03/retain.go}}
+<p>100MBのうち10バイトしか使っていないのに、ヒープには100MBが残っています。<code>slices.Clone</code>で10バイトだけを新しい配列にコピーすると、元の100MBは誰からもたどれなくなり、回収されます。</p>
+<p>大きなファイルやレスポンスを読み込み、その一部だけを長く持ち続けるコードで起きます。メモリが減らないときは、この形を疑います。</p>
+
+<h2 id="ch03-append"><span class="sec">3.4</span>append のしくみ</h2>
+<p><code>append</code> の動きは、容量に空きがあるかどうかで2通りに分かれます。</p>
+<div class="tw"><table>
+  <tr><th>容量</th><th><code>append</code>がすること</th><th>返すヘッダ</th></tr>
+  <tr><td>空きがある</td><td>同じ基底配列の、<code>len</code>の次の位置に書く</td><td>同じ配列を指し、<code>len</code>が1増えたもの</td></tr>
+  <tr><td>空きがない</td><td>もっと大きい配列を新しく確保し、中身をコピーしてから書く</td><td>新しい配列を指すもの</td></tr>
+</table></div>
+{{fig append-grow|容量が足りないと、append は大きい配列を新しく作って中身をコピーし、ヘッダをそちらに向ける。}}
+<p>どちらの場合も、<code>append</code> が返すのは<strong>新しいヘッダ</strong>です。元の変数のヘッダは書き換わりません。<code>s = append(s, x)</code> と受け取らないと追加した結果を失うのは、このためです。</p>
+<p>容量がどう増えていくかを、実際に観察します。</p>
+{{run ch03/append_grow.go}}
+<p>容量が変わった回だけ表示しています。2000回の <code>append</code> のうち、配列の作り直しが起きたのは14回だけです。小さいうちは2倍ずつ、大きくなると伸び率を下げながら、余裕を持って確保しているのがわかります。毎回コピーしているわけではないので、<code>append</code> の1回あたりのコストは平均すると小さく抑えられます。</p>
+<aside class="note"><span class="nt">メモ</span><p>具体的な増え方（512の次が848になる、など）は実装の詳細で、Goのバージョンによって変わります。この数字に依存するコードは書かないでください。</p></aside>
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+<p>作り直しは回数こそ少ないものの、そのたびに全体をコピーします。最終的な数がわかっているなら、最初に容量を確保できます。10万個の要素を入れる処理で比べます。mapも同じ考え方で、<code>make(map[K]V, n)</code>と入れる数の見込みを渡せます。</p>
+{{code ch03/prealloc/grow.go|grow.go}}
+{{term ch03/prealloc.term}}
+<p>sliceは、容量を指定しないと確保が28回起きます。最初に確保すれば1回で済み、時間も大きく縮みます。mapも、見込みを渡すと確保の回数と時間がおよそ半分になっています。</p>
+<p>数がわかっているとき、あるいは上限の見当がつくときは、最初に確保します。</p>
+</aside>
+
+<h3>同じ slice から2回 append すると</h3>
+<p>ここまでの知識を組み合わせると、次のバグが説明できます。</p>
+{{run ch03/append_alias.go}}
+<p>1行目の出力を見てください。<code>b</code> の最後は <code>4</code> のはずが <code>5</code> になっています。</p>
+{{fig append-alias|容量に空きがあると append は同じ配列に書く。同じ slice から2回 append すると、同じ場所を上書きする。}}
+<p><code>a</code> は長さ3・容量5なので、空きがあります。<code>append(a, 4)</code> は基底配列の添字3に <code>4</code> を書き、<code>append(a, 5)</code> も同じ添字3に <code>5</code> を書きます。<code>b</code> と <code>c</code> は同じ配列を見ているので、あとから書いた値が両方に見えます。</p>
+<p>対策は、出力の2行目と3行目のとおり2つあります。</p>
+<ul>
+  <li><code>a[:3:3]</code> と、3つ目の添字で容量を切り詰めます。空きがなくなるので、次の <code>append</code> は必ず新しい配列を作ります。</li>
+  <li><code>slices.Clone(a)</code> で、最初に独立したコピーを作ります。</li>
+</ul>
+<p>ふだんは、次の習慣で避けられます。<strong><code>append</code> の結果は、元と同じ変数に入れる</strong>（<code>s = append(s, x)</code>）。別の変数に入れるのは、共有されることをわかっているときだけにします。</p>
+
+<h2 id="ch03-ops"><span class="sec">3.5</span>sliceの操作</h2>
+<p>TypeScriptの配列メソッドに慣れていると、Goの slice は道具が少なく感じます。<code>map</code> や <code>filter</code> はなく、<code>for</code> ループで書きます。</p>
+{{cmprun ch03/slice_ops.ts ch03/slice_ops.go}}
+<div class="tw"><table>
+  <tr><th>TypeScript</th><th>Go</th></tr>
+  <tr><td><code>xs.push(x)</code></td><td><code>xs = append(xs, x)</code></td></tr>
+  <tr><td><code>xs.pop()</code></td><td><code>x := xs[len(xs)-1]</code> のあと <code>xs = xs[:len(xs)-1]</code></td></tr>
+  <tr><td><code>xs.length</code></td><td><code>len(xs)</code></td></tr>
+  <tr><td><code>for (const x of xs)</code></td><td><code>for _, x := range xs</code></td></tr>
+  <tr><td><code>xs.map(f)</code> / <code>xs.filter(f)</code></td><td><code>for</code> ループで新しい slice に <code>append</code> する</td></tr>
+  <tr><td><code>xs.includes(x)</code> / <code>xs.indexOf(x)</code></td><td><code>slices.Contains(xs, x)</code> / <code>slices.Index(xs, x)</code></td></tr>
+  <tr><td><code>[...xs].sort((a, b) =&gt; a - b)</code></td><td><code>slices.Clone</code> してから <code>slices.Sort</code></td></tr>
+  <tr><td><code>[...xs, ...ys]</code></td><td><code>append(slices.Clone(xs), ys...)</code></td></tr>
+  <tr><td><code>xs.slice(a, b)</code></td><td><code>slices.Clone(xs[a:b])</code></td></tr>
+</table></div>
+<p><code>slices.Sort</code> は、渡した slice そのものを並べ替えます。元を残したいときは、先に <code>slices.Clone</code> でコピーします。</p>
+<aside class="note trap"><span class="nt">落とし穴</span>
+<p><code>for _, x := range xs</code> の <code>x</code> は、要素の<strong>コピー</strong>です。<code>x</code> を書き換えても、slice の中身は変わりません。要素を書き換えるときは、添字を使います。</p>
+{{run ch03/range_copy.go}}
+</aside>
+
+<h2 id="ch03-map"><span class="sec">3.6</span>map</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>map</dfn>は、ある型の要素を、別の型の重複しないキーで引けるようにした、順序のない集まり。キーの型は<code>==</code>で比べられる型でなければならない。値を入れていないmapは<code>nil</code>で、要素を追加できない点を除けば空のmapと同じにふるまう。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<p>TypeScriptの <code>Map</code> や、オブジェクトを辞書として使う場面にあたります。型は <code>map[キーの型]値の型</code> と書きます。</p>
+{{cmprun ch03/map_basic.ts ch03/map_basic.go}}
+<ul>
+  <li>ないキーを読んでも、エラーにも <code>undefined</code> にもなりません。<strong>値の型のゼロ値</strong>が返ります。</li>
+  <li>「キーがない」と「値が0」を区別したいときは、<code>v, ok := m[key]</code> と2つ受け取ります。<code>ok</code> が、キーがあったかどうかです。</li>
+  <li>削除は <code>delete(m, key)</code>、要素数は <code>len(m)</code> です。</li>
+  <li>キーに使えるのは、<code>==</code> で比べられる型です。文字列、数値、それらを組み合わせた struct や配列は使えます。slice、map、関数は使えません。</li>
+</ul>
+<p>ゼロ値が返る性質のおかげで、数を数える処理は短く書けます。</p>
+{{run ch03/map_count.go}}
+<p><code>counts[w]++</code> は、キーがなければ <code>0</code> から始まります。TypeScriptの <code>(m.get(w) ?? 0) + 1</code> にあたる処理が、そのまま書けます。<code>if n, ok := counts["go"]; ok</code> は、第2章で見た「if の初期化文」と <code>ok</code> の組み合わせで、Goでよく見る形です。</p>
+
+<h3>順序は決まっていない</h3>
+{{run ch03/map_order.go}}
+<p>同じ map を3回たどっただけなのに、順序が毎回違います（上の出力は一例で、実行のたびに変わります）。Goは、map をたどる順序を<strong>わざとばらつかせています</strong>。たまたまの順序に頼ったコードを、早い段階で見つけるためです。</p>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>JavaScriptの <code>Map</code> は、入れた順序を覚えています。Goの map は覚えていません。順序が必要なときは、キーを取り出して並べ替えます。<code>slices.Sorted(maps.Keys(m))</code> が、その定型です。なお、<code>fmt.Println</code> で map を表示したときだけは、読みやすいようにキーの順に並べて表示されます。</p>
+</aside>
+
+<h3>nil の map には書けない</h3>
+{{run ch03/nilmap_panic.go}}
+<p>宣言しただけの map は <code>nil</code> です。読むことはできますが、書くと panic になります。<code>nil</code> の slice には <code>append</code> できたのと対照的です。map は、<code>map[string]int{}</code> か <code>make(map[string]int)</code> で作ってから使います。</p>
+
+<h3>map の内部</h3>
+<p>map がキーをどう探しているかを、概念図で示します。Go 1.24から、Swiss Table と呼ばれる方式が使われています。</p>
+{{fig map-swiss|mapはキーのハッシュ値でグループを選び、8個のスロットの制御バイトをまとめて照合して目的のキーを探す（概念図）。}}
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>キーをハッシュ関数に通すと、64ビットの数値になります。その上位57ビットで「どのグループを見るか」を決め、下位7ビットを、グループ内の8個のスロットに付いた目印（制御バイト）と照合します。8個をまとめて比べられるので、目的のキーがありそうなスロットをすぐに絞り込めます。絞り込んだあとで、キーそのものを比べて確かめます。</p>
+<p>ここから、map の性質がいくつか説明できます。</p>
+</aside>
+<ul>
+  <li>読み書きは、要素数によらず平均して一定の時間で済みます。</li>
+  <li>キーに <code>==</code> で比べられる型が必要なのは、最後にキーそのものを比べるからです。</li>
+  <li>要素が増えると、表を大きくして中身を移し替えます。入れた順序を保てないのは、この構造のためです。</li>
+  <li>複数の goroutine から同時に読み書きすることはできません。ロックなどの保護が必要です（第7章）。</li>
+</ul>
+
+<h3>関数に渡したときの見え方</h3>
+<p>map と slice を関数に渡したとき、関数の中の変更が呼び出し元に見えるかどうかを確かめます。</p>
+{{run ch03/pass.go}}
+<ul>
+  <li><strong>map への書き込みは見えます</strong>。map の変数の実体は、表へのポインタ1つです。コピーしても、同じ表を指します。</li>
+  <li><strong>slice の要素の書き換えは見えます</strong>。ヘッダのコピーも、同じ基底配列を指すからです。</li>
+  <li><strong>slice への append は見えません</strong>。関数の中のヘッダの <code>len</code> が増えるだけで、呼び出し元のヘッダは元のままです。slice を伸ばす関数は、新しい slice を戻り値で返すように書きます。<code>append</code> 自身がそうなっています。</li>
+</ul>
+
+<h2 id="ch03-struct"><span class="sec">3.7</span>struct</h2>
+<aside class="note def"><span class="nt">定義</span>
+<p><dfn>struct</dfn>は、名前と型を持つ要素（フィールド）を並べたもの。フィールドの構成は型の定義で決まり、あとから増減しない。</p>
+<p class="src">出典：<a href="https://go.dev/ref/spec">The Go Programming Language Specification</a></p>
+</aside>
+<p>TypeScriptのオブジェクト型にあたりますが、配列と同じく<strong>値として扱われます</strong>。</p>
+{{cmprun ch03/struct_basic.ts ch03/struct_basic.go}}
+<ul>
+  <li>代入すると、全フィールドがコピーされます。<code>q</code> を変えても <code>p</code> は変わりません。</li>
+  <li><code>==</code> は中身を比べます。TypeScriptのオブジェクトの <code>===</code> は、同じ実体かどうかを比べるので、結果が逆になっています。</li>
+  <li>共有したいときはポインタを使います。<code>pp.X</code> は <code>(*pp).X</code> の省略形で、ポインタ経由でもドットでフィールドに届きます。</li>
+  <li>値を書かなかったフィールドには、ゼロ値が入ります。</li>
+</ul>
+<aside class="note ts"><span class="nt">TypeScriptとの違い</span>
+<p>TypeScriptの型は「形が合っていれば同じ」とみなされ、オブジェクトにはあとからプロパティを足せます。Goの struct は、フィールドの集まりが型の定義で固定されます。定義にないフィールドは持てません。省略可能なプロパティ（<code>name?: string</code>）にあたる書き方もありません。「ないかもしれない」は、ゼロ値で表すか、ポインタ型のフィールドにして <code>nil</code> で表します。</p>
+</aside>
+
+<h3>コピーは浅い</h3>
+<p>struct のコピーは、各フィールドをそのままコピーします。フィールドが slice や map やポインタなら、コピーされるのはヘッダやアドレスだけです。</p>
+{{run ch03/struct_shallow.go}}
+<p><code>Name</code> は別々になりましたが、<code>Tags</code> の中身は共有されたままです。<code>u</code> の <code>Tags</code> まで <code>guest</code> に変わっています。完全に独立させたいなら、<code>v.Tags = slices.Clone(u.Tags)</code> のように、中の slice も自分でコピーします。</p>
+
+<h3>メモリ上の並び</h3>
+<p>struct のフィールドは、定義した順にメモリに並びます。このとき、フィールドの間に<strong>詰め物</strong>（パディング）が入ることがあります。</p>
+{{fig struct-layout|フィールドの並び順で詰め物の量が変わり、同じ中身でもstructのサイズが変わる。}}
+{{run ch03/struct_size.go}}
+<aside class="note deep"><span class="nt">内部のしくみ</span>
+<p>CPUは、8バイトの値が8の倍数の位置に置かれているほうが速く読めます。そこでコンパイラは、<code>int64</code> の前に詰め物を入れて位置をそろえます。<code>Loose</code> は1バイトの <code>bool</code> のあとに7バイトの詰め物が2回入り、合計24バイトになります。大きいフィールドを先に置いた <code>Tight</code> は、16バイトで済みます。出力の2行目は <code>Loose</code> の各フィールドの開始位置で、図の 0・8・16 と一致します。</p>
+<p>出力の3行目は、変数そのものの大きさです。slice は24バイト（ptr・len・cap の3ワード）、string は16バイト（ptr・len の2ワード）、map とポインタは8バイト（1ワード）です。ここまで図で見てきた「ヘッダ」の大きさを、実測で確かめたことになります。</p>
+</aside>
+<p>並び順は、ふだんは読みやすさを優先して決めてかまいません。気にするのは、同じ struct を何百万個も並べるときだけです。</p>
+
+<h3>structのsliceとポインタのslice</h3>
+<p>structをたくさん並べるとき、<code>[]Item</code>と<code>[]*Item</code>の2つの書き方があります。見た目は似ていますが、メモリ上の形が違います。</p>
+{{fig values-vs-pointers|値のsliceは要素が1つの配列に連続して並ぶ。ポインタのsliceは要素が1つずつ別の場所に置かれる。}}
+<aside class="note perf wide"><span class="nt">書き方で変わる</span>
+<p>10万個の<code>Item</code>を作る処理と、その合計を求める処理を、2つの形で比べます。</p>
+{{code ch03/ptrslice/items.go|items.go}}
+{{term ch03/ptrslice.term}}
+<p>作る処理では、値のsliceは確保が1回、ポインタのsliceは10万1回です。時間も数倍違います。合計を求める処理でも、値のsliceのほうが速くなっています。要素が連続して並んでいると、CPUが続きのデータを先に読み込めるからです。</p>
+<p>GCにとっても違いがあります。ポインタのsliceは、GCがたどるべきポインタを10万個持っています。値のsliceは、<code>Item</code>の中にポインタがないので、GCは中身を調べずに済みます。</p>
+<p>迷ったら<code>[]Item</code>を選びます。<code>[]*Item</code>にするのは、同じ要素を複数の場所から共有して書き換えたいとき、structが大きくて並べ替えのコピーが重いときです。</p>
+</aside>
+
+<h3>JSONとの対応</h3>
+<p>APIを書くときは、struct とJSONを相互に変換します。フィールドのうしろにバッククォートで書いた<strong>タグ</strong>で、JSON側の名前を指定します。</p>
+{{run ch03/struct_json.go}}
+<p>JSONに出るのは、大文字で始まる公開フィールドだけです。<code>memo</code> は出力に含まれていません。逆方向の変換では、JSONにないフィールドはゼロ値のままになります。詳しくは第9章で扱います。</p>
+
+<h2 id="ch03-copy"><span class="sec">3.8</span>何がコピーされるか</h2>
+<p>この章で見てきた型を、「代入や引数渡しで何がコピーされるか」で整理します。</p>
+{{fig value-vs-header|代入や引数渡しで、値がまるごとコピーされる型と、ヘッダだけコピーされて中身を共有する型がある。}}
+<div class="tw"><table>
+  <tr><th>型</th><th>コピーされるもの</th><th>コピー先を変えると元は</th></tr>
+  <tr><td>配列 <code>[N]T</code>、struct</td><td>全要素、全フィールド</td><td>変わらない</td></tr>
+  <tr><td>slice <code>[]T</code></td><td>ヘッダ（ptr・len・cap）</td><td>要素の書き換えは見える。<code>append</code> は見えない</td></tr>
+  <tr><td>map</td><td>表へのポインタ</td><td>すべて見える</td></tr>
+  <tr><td>ポインタ <code>*T</code></td><td>アドレス</td><td>指す先の書き換えは見える</td></tr>
+  <tr><td>string</td><td>ヘッダ（ptr・len）</td><td>文字列は変更できないので、問題にならない</td></tr>
+</table></div>
+<p>Goの引数は必ずコピーされる、という第2章の原則は変わっていません。型によって「コピーされるもの」の中身が違うだけです。挙動に迷ったら、ヘッダと中身を図に描いて考えてください。</p>
+
+<h2 id="ch03-ex"><span class="sec">3.9</span>練習問題</h2>
+<section class="ex">
+  <h3><span class="q">Q1</span>重複を取り除く</h3>
+  <p>文字列の slice から、重複を取り除いた slice を返す関数 <code>dedupe</code> を書いてください。最初に出てきた順序は保ちます。</p>
+  <details><summary>解答</summary>
+  {{run ch03/ex_dedupe.go}}
+  <p>「見たことがあるか」を map で覚えます。ないキーを読むと <code>false</code>（<code>bool</code> のゼロ値）が返るので、<code>ok</code> を使わずに書けます。順序は map に頼らず、結果の slice で保っています。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q2</span>スタックを作る</h3>
+  <p>slice を使って、<code>push</code> と <code>pop</code> を書いてください。<code>pop</code> は、空のときに panic せず、取り出せなかったことを戻り値で伝えるようにします。</p>
+  <details><summary>解答</summary>
+  {{run ch03/ex_stack.go}}
+  <p>どちらの関数も、変更後の slice を戻り値で返しています。3.6節で見たとおり、関数の中でヘッダを変えても呼び出し元には見えないからです。<code>s[:last]</code> は要素をコピーせず、<code>len</code> を1つ減らしたヘッダを作るだけなので、<code>pop</code> は一定時間で済みます。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q3</span>バグを見つけて直す</h3>
+  <p>次の <code>evensInPlace</code> は、偶数だけを集めて返す関数です。呼び出したあと、渡した側の slice がどうなるかを予想してください。そのうえで、渡した側を壊さない <code>evens</code> を書いてください。</p>
+  <details><summary>解答</summary>
+  {{run ch03/ex_filter.go}}
+  <p><code>xs[:0]</code> は、長さ0で、<code>xs</code> と同じ基底配列を見る slice です。そこへ <code>append</code> すると、<code>xs</code> の先頭から上書きしていきます。その結果、呼び出し元の <code>xs</code> は <code>[2 4 6 4 5 6]</code> に変わってしまいました。<code>evens</code> は、<code>nil</code> の slice から始めることで、新しい配列に集めています。</p>
+  <p>なお、メモリの確保を避けるために、あえて <code>xs[:0]</code> の書き方を使うこともあります。その場合は、元の slice をもう使わないことが前提です。</p>
+  </details>
+</section>
+<section class="ex">
+  <h3><span class="q">Q4</span>単語の出現回数</h3>
+  <p>文章を受け取り、出現回数の多い順に上位 <code>n</code> 個の単語と回数を返す関数を書いてください。回数が同じ単語は、辞書順に並べます。</p>
+  <details><summary>解答</summary>
+  {{run ch03/ex_wordfreq.go}}
+  <p>map で数え、struct の slice に移してから並べ替えています。回数が同じときの順序を決めておかないと、map をたどる順序がそのまま結果に出て、実行のたびに答えが変わります。<code>slices.SortFunc</code> に渡す関数は、TypeScriptの <code>sort</code> の比較関数と同じく、負・0・正の数を返します。<code>cmp.Or</code> は、最初の比較が0（同じ）だったときに次の比較を使う、という意味です。</p>
+  </details>
+</section>
+
+<div class="sum"><h2>この章のまとめ</h2><ul>
+  <li>配列は長さが型の一部で、値としてコピーされる。ふだんは slice を使う。</li>
+  <li>slice は ptr・len・cap のヘッダ。データは基底配列にあり、スライス式や代入では共有される。</li>
+  <li><code>append</code> は、空きがあれば同じ配列に書き、なければ新しい配列を作る。結果は必ず受け取る。</li>
+  <li>TypeScriptの <code>slice()</code> はコピー、Goの <code>s[a:b]</code> は共有。コピーは <code>slices.Clone</code>。</li>
+  <li>map はないキーにゼロ値を返す。有無は <code>v, ok</code> で調べる。順序は決まっていない。<code>nil</code> の map には書けない。</li>
+  <li>struct は値。コピーは浅く、中の slice や map は共有される。</li>
+  <li>大きな配列の一部をスライス式で持ち続けると、全体が回収されない。</li>
+  <li>数がわかっているなら最初に容量を確保する。structを並べるなら、まず値のsliceを選ぶ。</li>
+  <li>迷ったら「何がコピーされるか」を図に描く。</li>
+</ul></div>

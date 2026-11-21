@@ -1,0 +1,25 @@
+$ go test -bench Slow -cpuprofile cpu.out
+goos: linux
+goarch: amd64
+pkg: example.com/prof
+cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+BenchmarkCountValidSlow-2   	     207	   5543875 ns/op
+PASS
+ok  	example.com/prof	1.913s
+$ go tool pprof -top -cum -nodecount=12 prof.test cpu.out 2>/dev/null | sed -n "5,20p"
+Duration: 1.91s, Total samples = 2.04s (107.01%)
+Showing nodes accounting for 0.23s, 11.27% of 2.04s total
+Dropped 74 nodes (cum <= 0.01s)
+Showing top 12 nodes out of 152
+      flat  flat%   sum%        cum   cum%
+     0.01s  0.49%  0.49%      1.52s 74.51%  example.com/prof.CountValidSlow
+         0     0%  0.49%      1.51s 74.02%  example.com/prof.BenchmarkCountValidSlow
+         0     0%  0.49%      1.51s 74.02%  testing.(*B).launch
+         0     0%  0.49%      1.51s 74.02%  testing.(*B).runN
+     0.01s  0.49%  0.98%      1.37s 67.16%  regexp.Compile (inline)
+         0     0%  0.98%      1.37s 67.16%  regexp.MustCompile
+         0     0%  0.98%      1.36s 66.67%  regexp.compile
+     0.06s  2.94%  3.92%      0.59s 28.92%  runtime.mallocgc
+     0.12s  5.88%  9.80%      0.48s 23.53%  runtime.growslice
+     0.01s  0.49% 10.29%      0.48s 23.53%  runtime.systemstack
+     0.02s  0.98% 11.27%      0.45s 22.06%  regexp.compileOnePass

@@ -1,0 +1,8 @@
+$ go build -gcflags='-m -l' . 2>&1 | grep -v '^#'
+./main.go:15:2: moved to heap: p
+./main.go:22:13: ... argument does not escape
+./main.go:22:14: p escapes to heap
+./main.go:27:2: moved to heap: n
+./main.go:28:9: func literal escapes to heap
+./main.go:36:11: make([]int, n) escapes to heap
+./main.go:42:11: make([]int, 8) does not escape

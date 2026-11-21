@@ -1,0 +1,6 @@
+gopher is 15 years old
+GOPHER true
+[a b c]
+バッククォートの中では \n も
+改行もそのまま
+15|   15|3.14|"gopher"|int

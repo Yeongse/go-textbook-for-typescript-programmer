@@ -1,0 +1,2 @@
+./nonlocal_err.go:6:9: cannot define new methods on non-local type int
+./nonlocal_err.go:12:16: n.Double undefined (type int has no field or method Double)
